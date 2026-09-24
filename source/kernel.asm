@@ -206,10 +206,10 @@ option_screen:
 
 	; Data for the above code...
 
-	os_init_msg		db 'Welcome to GMU OS', 0
+	os_init_msg		db 'WELCOME TO OS OTHER SIDE', 0
 	os_version_msg		db 'Version ', MIKEOS_VER, 0
 
-	dialog_string_1		db 'Thanks for trying out GMU OS!', 0
+	dialog_string_1		db 'Welcome to OS Other Side!', 0
 	dialog_string_2		db 'Please select an interface: OK for the', 0
 	dialog_string_3		db 'program menu, Cancel for command line.', 0
 
