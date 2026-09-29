@@ -64,6 +64,10 @@ get_cmd:				; Main processing loop
 	call os_string_compare
 	jc near print_help
 
+	mov di, about_string		; 'ABOUT' entered?
+	call os_string_compare
+	jc near print_about
+
 	mov di, cls_string		; 'CLS' entered?
 	call os_string_compare
 	jc near clear_screen
@@ -103,6 +107,10 @@ get_cmd:				; Main processing loop
 	mov di, size_string		; 'SIZE' entered?
 	call os_string_compare
 	jc near size_file
+
+	mov di, motd_string		; 'MOTD' entered?
+	call os_string_compare
+	jc near print_motd
 
 	mov di, list_string		; 'LS' entered?
 	call os_string_compare
@@ -237,6 +245,20 @@ no_kernel_allowed:
 
 	jmp get_cmd
 
+
+; ------------------------------------------------------------------
+
+print_about:
+	mov si, about_text
+	call os_print_string
+	jmp get_cmd
+
+; ------------------------------------------------------------------
+
+print_motd:
+	mov si, motd_text
+	call os_print_string
+	jmp get_cmd
 
 ; ------------------------------------------------------------------
 
@@ -955,7 +977,7 @@ exit:
 
 	prompt			db '> ', 0
 
-	help_text		db 'Commands: DIR, LS, COPY, REN, DEL, CAT, SIZE, CLS, HELP, TIME, DATE, VER, EXIT', 13, 10, 0
+	help_text		db 'Commands: DIR, LS, COPY, REN, DEL, CAT, SIZE, CLS, HELP, ABOUT, TIME, DATE, VER, EXIT', 13, 10, 0
 	invalid_msg		db 'No such command or program', 13, 10, 0
 	nofilename_msg		db 'No filename or not enough filenames', 13, 10, 0
 	notfound_msg		db 'File not found', 13, 10, 0
@@ -985,3 +1007,13 @@ exit:
 
 ; ==================================================================
 
+
+; Week 4 custom CLI command
+about_string db 'ABOUT', 0
+about_text db 'OtherSide OS', 13, 10
+           db 'Custom Operating System PBL - Week 4', 13, 10, 0
+
+; Custom MOTD command
+motd_string db 'MOTD', 0
+motd_text db 'Welcome to the Other Side.', 13, 10
+          db 'Explore. Build. Break. Rebuild.', 13, 10, 0
