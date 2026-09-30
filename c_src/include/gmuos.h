@@ -88,7 +88,9 @@ static inline gmu_u16 gmu_wait_key(void)
     __attribute__((naked, section(".text.start"), used)) \
     void _start(void) { \
         __asm__ volatile ( \
+            "popw %ax\n\t" \
             "movl $0x0000fff0, %esp\n\t" \
+            "pushw %ax\n\t" \
             "calll " #main_function "\n\t" \
             "retw\n\t" \
         ); \
