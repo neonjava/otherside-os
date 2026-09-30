@@ -975,9 +975,23 @@ exit:
 	bas_extension		db '.BAS', 0
 	pcx_extension		db '.PCX', 0
 
-	prompt			db '> ', 0
+	prompt			db 'OTHERSIDE> ', 0
 
-	help_text		db 'Commands: DIR, LS, COPY, REN, DEL, CAT, SIZE, CLS, HELP, ABOUT, TIME, DATE, VER, EXIT', 13, 10, 0
+	help_text		db '=== OtherSide OS Help ===', 13, 10
+				db 'DIR / LS  - List files', 13, 10
+				db 'CAT       - Display a file', 13, 10
+				db 'COPY      - Copy a file', 13, 10
+				db 'REN       - Rename a file', 13, 10
+				db 'DEL       - Delete a file', 13, 10
+				db 'SIZE      - Show file size', 13, 10
+				db 'CLS       - Clear screen', 13, 10
+				db 'TIME      - Show time', 13, 10
+				db 'DATE      - Show date', 13, 10
+				db 'VER       - Show OS version', 13, 10
+				db 'ABOUT     - About OtherSide OS', 13, 10
+				db 'MOTD      - Message of the day', 13, 10
+				db 'HELP      - Show this help', 13, 10
+				db 'EXIT      - Exit command line', 13, 10, 0
 	invalid_msg		db 'No such command or program', 13, 10, 0
 	nofilename_msg		db 'No filename or not enough filenames', 13, 10, 0
 	notfound_msg		db 'File not found', 13, 10, 0
