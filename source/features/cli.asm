@@ -117,7 +117,11 @@ get_cmd:				; Main processing loop
 	jc dir_list
 
 
-	; If the user hasn't entered any of the above commands, then we
+	        mov di, faah_string             ; 'FAAH' entered?
+        call os_string_compare
+        jc near play_faah
+
+; If the user hasn't entered any of the above commands, then we
 	; need to check for an executable file -- .BIN or .BAS, and the
 	; user may not have provided the extension
 
@@ -1092,3 +1096,57 @@ dir_header      db '=== OtherSide File System ===', 0
 dir_separator   db '-----------------------------', 0
 dir_count_msg   db 'Total Files: ', 0
 dir_empty_msg   db 'No files found.', 0
+
+
+; ================================================================
+; OtherSide OS - FAAH sound command
+; ================================================================
+
+play_faah:
+        ; Sweep from high pitch to low pitch
+        mov ax, 500
+        call os_speaker_tone
+        mov ax, 1
+        call os_pause
+
+        mov ax, 700
+        call os_speaker_tone
+        mov ax, 1
+        call os_pause
+
+        mov ax, 1000
+        call os_speaker_tone
+        mov ax, 1
+        call os_pause
+
+        mov ax, 1400
+        call os_speaker_tone
+        mov ax, 1
+        call os_pause
+
+        mov ax, 2000
+        call os_speaker_tone
+        mov ax, 2
+        call os_pause
+
+        mov ax, 2800
+        call os_speaker_tone
+        mov ax, 2
+        call os_pause
+
+        mov ax, 3800
+        call os_speaker_tone
+        mov ax, 3
+        call os_pause
+
+        call os_speaker_off
+
+        mov si, faah_msg
+        call os_print_string
+        call os_print_newline
+        jmp get_cmd
+
+
+faah_string db 'BEEP', 0
+faah_msg    db 'BEEP!', 0
+
