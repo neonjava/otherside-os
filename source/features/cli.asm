@@ -462,6 +462,13 @@ del_file:
 	jmp get_cmd
 
 .filename_provided:
+        ; Week 9 - Check protected system file
+        call os_string_uppercase
+        mov si, ax
+        mov di, .protected_filename
+        call os_string_compare
+        jc .protected
+
 	call os_remove_file
 	jc .failure
 
@@ -471,6 +478,18 @@ del_file:
 	call os_print_string
 	call os_print_newline
 	jmp get_cmd
+
+.protected:
+        mov si, .protected_msg
+        call os_print_string
+        call os_print_newline
+        jmp get_cmd
+
+.protected_filename:
+        db 'KERNEL.BIN', 0
+
+.protected_msg:
+        db 'PROTECTED: KERNEL.BIN cannot be deleted!', 0
 
 .failure:
 	mov si, .failure_msg

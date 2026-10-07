@@ -779,6 +779,22 @@ os_create_file:
 os_remove_file:
 	pusha
 	call os_string_uppercase
+
+        ; Week 9 - Protect critical system file
+        mov si, ax
+        mov di, .protected_filename
+        call os_string_compare
+        jnc .not_protected
+
+        ; Block deletion of KERNEL.BIN
+        popa
+        stc
+        ret
+
+.protected_filename:
+        db 'KERNEL.BIN', 0
+
+.not_protected:
 	call int_filename_convert	; Make filename FAT12-style
 	push ax				; Save filename
 
