@@ -127,4 +127,25 @@ static inline void gmu_get_date(char *buffer)
         ); \
     }
 
+/* Week 8 - C filesystem API wrapper
+ *
+ * MikeOS service 0x0042 = os_get_file_list
+ * AX = destination buffer
+ * BX = maximum buffer size
+ */
+static inline void gmu_get_file_list(char *buffer)
+{
+    gmu_u16 off = gmu_offset(buffer);
+
+    __asm__ volatile (
+        "movw %0, %%ax\n\t"
+        "movw $1024, %%bx\n\t"
+        "movw $0x0042, %%dx\n\t"
+        "callw *%%dx"
+        :
+        : "rm" (off)
+        : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
+    );
+}
+
 #endif
