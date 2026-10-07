@@ -121,6 +121,10 @@ get_cmd:				; Main processing loop
         call os_string_compare
         jc near play_faah
 
+        mov di, external_faah_string
+        call os_string_compare
+        jc near play_external_faah
+
 ; If the user hasn't entered any of the above commands, then we
 	; need to check for an executable file -- .BIN or .BAS, and the
 	; user may not have provided the extension
@@ -1149,4 +1153,230 @@ play_faah:
 
 faah_string db 'BEEP', 0
 faah_msg    db 'BEEP!', 0
+
+
+
+; ================================================================
+; OtherSide OS - FAAH external audio
+; FAAH.RAW = 8000 Hz, unsigned 8-bit, mono PCM
+; Sound Blaster 16, DMA channel 1
+; ================================================================
+
+play_external_faah:
+
+        mov si, external_faah_loading
+        call os_print_string
+        call os_print_newline
+
+        ; Load FAAH.RAW at 2000:8000
+        mov ax, external_faah_file
+        mov cx, 8000h
+        call os_load_file
+        jc .file_error
+
+        cmp bx, 0
+        je .file_error
+
+        mov [external_faah_size], bx
+
+        ; --------------------------------------------------------
+        ; Reset Sound Blaster DSP
+        ; Base I/O = 220h
+        ; --------------------------------------------------------
+
+        mov dx, 226h
+        mov al, 1
+        out dx, al
+
+        mov cx, 1000
+.reset_delay:
+        loop .reset_delay
+
+        mov al, 0
+        out dx, al
+
+        ; Wait for DSP reset response 0AAh
+        mov cx, 0FFFFh
+
+.wait_reset:
+        mov dx, 22Eh
+        in al, dx
+        test al, 80h
+        jnz .read_reset
+
+        loop .wait_reset
+        jmp .sb_error
+
+.read_reset:
+        mov dx, 22Ah
+        in al, dx
+
+        cmp al, 0AAh
+        jne .sb_error
+
+        ; Enable SB speaker
+        mov al, 0D1h
+        call external_sb_write
+
+        ; --------------------------------------------------------
+        ; Program 8237 DMA channel 1
+        ;
+        ; MikeOS:
+        ; segment = 2000h
+        ; sample offset = 8000h
+        ;
+        ; physical address = 28000h
+        ;
+        ; DMA page    = 02h
+        ; DMA address = 8000h
+        ; --------------------------------------------------------
+
+        ; Mask DMA channel 1
+        mov dx, 0Ah
+        mov al, 05h
+        out dx, al
+
+        ; Clear DMA flip-flop
+        mov dx, 0Ch
+        mov al, 0
+        out dx, al
+
+        ; Single-cycle, memory -> device, channel 1
+        mov dx, 0Bh
+        mov al, 49h
+        out dx, al
+
+        ; Physical page 02h
+        mov dx, 83h
+        mov al, 02h
+        out dx, al
+
+        ; Address = 8000h
+        mov dx, 02h
+        mov al, 00h
+        out dx, al
+
+        mov al, 80h
+        out dx, al
+
+        ; DMA count = sample size - 1
+        mov ax, [external_faah_size]
+        dec ax
+
+        mov dx, 03h
+        out dx, al
+
+        mov al, ah
+        out dx, al
+
+        ; Unmask DMA channel 1
+        mov dx, 0Ah
+        mov al, 01h
+        out dx, al
+
+        ; --------------------------------------------------------
+        ; Configure Sound Blaster 16
+        ; --------------------------------------------------------
+
+        ; DSP command 41h = output sample rate
+        mov al, 41h
+        call external_sb_write
+
+        ; 8000 Hz = 1F40h
+        mov al, 1Fh
+        call external_sb_write
+
+        mov al, 40h
+        call external_sb_write
+
+        ; 8-bit single-cycle playback
+        mov al, 0C0h
+        call external_sb_write
+
+        ; Unsigned mono PCM
+        mov al, 00h
+        call external_sb_write
+
+        ; Sample count = size - 1
+        mov ax, [external_faah_size]
+        dec ax
+
+        push ax
+        call external_sb_write
+        pop ax
+
+        mov al, ah
+        call external_sb_write
+
+        ; FAAH is ~2.32 seconds.
+        ; os_pause uses CX:DX microseconds.
+        ; Wait 2.5 seconds = 0026:25A0h
+        mov cx, 0026h
+        mov dx, 25A0h
+        call os_pause
+
+        ; Acknowledge possible 8-bit SB IRQ
+        mov dx, 22Eh
+        in al, dx
+
+        ; Speaker off
+        mov al, 0D3h
+        call external_sb_write
+
+        mov si, external_faah_done
+        call os_print_string
+        call os_print_newline
+
+        jmp get_cmd
+
+
+.file_error:
+        mov si, external_faah_file_error
+        call os_print_string
+        call os_print_newline
+        jmp get_cmd
+
+
+.sb_error:
+        mov si, external_faah_sb_error
+        call os_print_string
+        call os_print_newline
+        jmp get_cmd
+
+
+; ------------------------------------------------
+; Send byte in AL to Sound Blaster DSP
+; ------------------------------------------------
+
+external_sb_write:
+
+        push ax
+        push dx
+
+        mov ah, al
+        mov dx, 22Ch
+
+.wait:
+        in al, dx
+        test al, 80h
+        jnz .wait
+
+        mov al, ah
+        out dx, al
+
+        pop dx
+        pop ax
+        ret
+
+
+external_faah_string     db 'FAAH', 0
+external_faah_file       db 'FAAH.RAW', 0
+
+external_faah_loading    db 'Playing FAAH...', 0
+external_faah_done       db 'FAAAAH!', 0
+
+external_faah_file_error db 'ERROR: FAAH.RAW not found', 0
+external_faah_sb_error   db 'ERROR: Sound Blaster not detected', 0
+
+external_faah_size       dw 0
 
