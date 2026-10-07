@@ -6,12 +6,24 @@ typedef unsigned short gmu_u16;
 typedef unsigned int   gmu_u32;
 
 #define GMU_OS_PRINT_STRING   0x0003u
+#define GMU_OS_MOVE_CURSOR    0x0006u
 #define GMU_OS_CLEAR_SCREEN   0x0009u
 #define GMU_OS_PRINT_NEWLINE  0x000Fu
 #define GMU_OS_WAIT_FOR_KEY   0x0012u
+#define GMU_OS_CHECK_KEY      0x0015u
+#define GMU_OS_SPEAKER_TONE   0x001Bu
+#define GMU_OS_SPEAKER_OFF    0x001Eu
+#define GMU_OS_PAUSE          0x0024u
 #define GMU_OS_GET_TIME_STR   0x0054u
 #define GMU_OS_GET_API_VER    0x0057u
 #define GMU_OS_GET_DATE_STR   0x005Du
+#define GMU_OS_SHOW_CURSOR    0x008Au
+#define GMU_OS_HIDE_CURSOR    0x008Du
+
+#define GMU_SCAN_UP     72
+#define GMU_SCAN_LEFT   75
+#define GMU_SCAN_RIGHT  77
+#define GMU_SCAN_DOWN   80
 
 static inline gmu_u16 gmu_offset(const void *p)
 {
@@ -115,17 +127,6 @@ static inline void gmu_get_date(char *buffer)
     );
 }
 
-#define GMU_C_ENTRY(main_function) \
-    __attribute__((naked, section(".text.start"), used)) \
-    void _start(void) { \
-        __asm__ volatile ( \
-            "popw %ax\n\t" \
-            "movl $0x0000fff0, %esp\n\t" \
-            "pushw %ax\n\t" \
-            "calll " #main_function "\n\t" \
-            "retw\n\t" \
-        ); \
-    }
 
 /* Week 8 - C filesystem API wrapper
  *
@@ -147,5 +148,135 @@ static inline void gmu_get_file_list(char *buffer)
         : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
     );
 }
+
+/* Non-blocking key check: returns AX (AH = scan code, AL = ASCII char) or 0 if no key */
+static inline gmu_u16 gmu_check_key(void)
+{
+    gmu_u16 key;
+
+    __asm__ volatile (
+        "movw $0x0015, %%bx\n\t"
+        "callw *%%bx"
+        : "=a" (key)
+        :
+        : "bx", "cx", "dx", "si", "di", "cc", "memory"
+    );
+
+    return key;
+}
+
+static inline void gmu_move_cursor(gmu_u8 row, gmu_u8 col)
+{
+    gmu_u16 dx = ((gmu_u16)row << 8) | (gmu_u16)col;
+
+    __asm__ volatile (
+        "movw %0, %%dx\n\t"
+        "movw $0x0006, %%bx\n\t"
+        "callw *%%bx"
+        :
+        : "rm" (dx)
+        : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
+    );
+}
+
+static inline void gmu_hide_cursor(void)
+{
+    __asm__ volatile (
+        "movw $0x008d, %%bx\n\t"
+        "callw *%%bx"
+        :
+        :
+        : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
+    );
+}
+
+static inline void gmu_show_cursor(void)
+{
+    __asm__ volatile (
+        "movw $0x008a, %%bx\n\t"
+        "callw *%%bx"
+        :
+        :
+        : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
+    );
+}
+
+static inline void gmu_speaker_tone(gmu_u16 freq)
+{
+    __asm__ volatile (
+        "movw %0, %%ax\n\t"
+        "movw $0x001b, %%bx\n\t"
+        "callw *%%bx"
+        :
+        : "rm" (freq)
+        : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
+    );
+}
+
+static inline void gmu_speaker_off(void)
+{
+    __asm__ volatile (
+        "movw $0x001e, %%bx\n\t"
+        "callw *%%bx"
+        :
+        :
+        : "ax", "bx", "cx", "dx", "si", "di", "cc", "memory"
+    );
+}
+
+static inline gmu_u16 gmu_get_ticks(void)
+{
+    gmu_u16 ticks;
+
+    __asm__ volatile (
+        "xorw %%ax, %%ax\n\t"
+        "int $0x1a\n\t"
+        "movw %%dx, %0"
+        : "=rm" (ticks)
+        :
+        : "ax", "cx", "dx", "cc", "memory"
+    );
+
+    return ticks;
+}
+
+/* Direct write of char + attribute to VGA text memory at 0xB800 */
+static inline void gmu_put_cell(gmu_u8 row, gmu_u8 col, char ch, gmu_u8 attr)
+{
+    gmu_u16 off = ((gmu_u16)row * 80u + (gmu_u16)col) * 2u;
+    gmu_u16 val = ((gmu_u16)attr << 8) | (gmu_u8)ch;
+
+    __asm__ volatile (
+        "pushw %%es\n\t"
+        "movw $0xb800, %%ax\n\t"
+        "movw %%ax, %%es\n\t"
+        "movw %0, %%bx\n\t"
+        "movw %1, %%ax\n\t"
+        "movw %%ax, %%es:(%%bx)\n\t"
+        "popw %%es"
+        :
+        : "rm" (off), "rm" (val)
+        : "ax", "bx", "memory"
+    );
+}
+
+static inline void gmu_put_str(gmu_u8 row, gmu_u8 col, const char *str, gmu_u8 attr)
+{
+    while (*str) {
+        gmu_put_cell(row, col++, *str++, attr);
+    }
+}
+
+#define GMU_C_ENTRY(main_function) \
+    __attribute__((naked, section(".text.start"), used)) \
+    void _start(void) { \
+        __asm__ volatile ( \
+            "popw %ax\n\t" \
+            "movl $0x0000fff0, %esp\n\t" \
+            "pushw %ax\n\t" \
+            "calll " #main_function "\n\t" \
+            "retw\n\t" \
+        ); \
+    }
 
 #endif

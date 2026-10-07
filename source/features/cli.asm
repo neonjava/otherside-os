@@ -125,6 +125,10 @@ get_cmd:				; Main processing loop
         call os_string_compare
         jc near play_external_faah
 
+        mov di, otherside_video_string
+        call os_string_compare
+        jc near play_otherside_video
+
 ; If the user hasn't entered any of the above commands, then we
 	; need to check for an executable file -- .BIN or .BAS, and the
 	; user may not have provided the extension
@@ -1051,6 +1055,7 @@ exit:
 				db 'VER       - Show OS version', 13, 10
 				db 'ABOUT     - About OtherSide OS', 13, 10
 				db 'MOTD      - Message of the day', 13, 10
+				db 'SNAKE     - Play Snake Game', 13, 10
 				db 'HELP      - Show this help', 13, 10
 				db 'EXIT      - Exit command line', 13, 10, 0
 	invalid_msg		db 'No such command or program', 13, 10, 0
@@ -1379,4 +1384,347 @@ external_faah_file_error db 'ERROR: FAAH.RAW not found', 0
 external_faah_sb_error   db 'ERROR: Sound Blaster not detected', 0
 
 external_faah_size       dw 0
+
+
+
+; ================================================================
+; OtherSide OS - VIDEO player
+;
+; Input:
+;   V01.RAW ... V32.RAW
+;   80x50
+;   8-bit grayscale
+;
+; Display:
+;   VGA Mode 13h
+;   320x200
+;   each source pixel expanded to 4x4 pixels
+; ================================================================
+
+play_otherside_video:
+
+        mov word [video_frame], 1
+
+        ; Switch to VGA 320x200 256-colour mode
+        mov ax, 0013h
+        int 10h
+
+        ; Replace VGA palette with grayscale palette
+        call video_set_gray_palette
+
+
+.frame_loop:
+
+        ; Generate V01.RAW ... V32.RAW
+        call video_make_filename
+
+        ; Load current frame into 8000h
+        mov ax, video_filename
+        mov cx, 8000h
+        call os_load_file
+        jc .file_error
+
+        ; Every frame must be exactly 80 * 50 = 4000 bytes
+        cmp bx, 4000
+        jne .file_error
+
+        ; Draw frame
+        call video_draw_frame
+
+        ; ~125 ms = approximately 8 FPS
+        ;
+        ; BIOS INT 15h AH=86h
+        ; CX:DX = microseconds
+        ;
+        ; 125000 decimal = 0001:E848h
+
+        mov ah, 86h
+        mov cx, 0001h
+        mov dx, 0E848h
+        int 15h
+
+        inc word [video_frame]
+
+        cmp word [video_frame], 33
+        jb .frame_loop
+
+
+.finished:
+
+        ; Return to 80x25 text mode
+        mov ax, 0003h
+        int 10h
+
+        mov si, video_finished_msg
+        call os_print_string
+        call os_print_newline
+
+        jmp get_cmd
+
+
+.file_error:
+
+        ; Always restore text mode on error
+        mov ax, 0003h
+        int 10h
+
+        mov si, video_error_msg
+        call os_print_string
+        call os_print_newline
+
+        jmp get_cmd
+
+
+
+; ================================================================
+; Generate filename from video_frame
+;
+; 1  -> V01.RAW
+; 9  -> V09.RAW
+; 10 -> V10.RAW
+; 32 -> V32.RAW
+; ================================================================
+
+video_make_filename:
+
+        push ax
+        push bx
+        push dx
+
+        mov ax, [video_frame]
+
+        xor dx, dx
+        mov bx, 10
+        div bx
+
+        ; AX = tens
+        ; DX = ones
+
+        add al, '0'
+        add dl, '0'
+
+        mov [video_filename + 1], al
+        mov [video_filename + 2], dl
+
+        pop dx
+        pop bx
+        pop ax
+
+        ret
+
+
+
+; ================================================================
+; Create 256-entry grayscale VGA palette
+; ================================================================
+
+video_set_gray_palette:
+
+        push ax
+        push bx
+        push cx
+        push dx
+
+        ; --------------------------------------------------------
+        ; RGB332 palette
+        ;
+        ; Pixel byte:
+        ; RRR GGG BB
+        ;
+        ; R = 3 bits
+        ; G = 3 bits
+        ; B = 2 bits
+        ; --------------------------------------------------------
+
+        mov dx, 03C8h
+        xor al, al
+        out dx, al
+
+        inc dx                  ; 03C9h
+
+        xor bx, bx
+        mov cx, 256
+
+.palette_loop:
+
+        ; --------------------
+        ; RED: bits 7..5
+        ; 0..7 -> 0..63
+        ; multiply by 9
+        ; --------------------
+
+        mov ax, bx
+        shr ax, 5
+        and al, 07h
+
+        mov ah, al
+        shl al, 3
+        add al, ah
+
+        out dx, al
+
+
+        ; --------------------
+        ; GREEN: bits 4..2
+        ; 0..7 -> 0..63
+        ; multiply by 9
+        ; --------------------
+
+        mov ax, bx
+        shr ax, 2
+        and al, 07h
+
+        mov ah, al
+        shl al, 3
+        add al, ah
+
+        out dx, al
+
+
+        ; --------------------
+        ; BLUE: bits 1..0
+        ; 0..3 -> 0..63
+        ; multiply by 21
+        ; --------------------
+
+        mov ax, bx
+        and al, 03h
+
+        mov ah, al
+
+        shl al, 4              ; x16
+
+        push bx
+        mov bl, ah
+        shl bl, 2              ; x4
+        add al, bl
+        add al, ah             ; x1
+        pop bx
+
+        out dx, al
+
+
+        inc bl
+        loop .palette_loop
+
+
+        pop dx
+        pop cx
+        pop bx
+        pop ax
+
+        ret
+
+
+; ================================================================
+; Draw one 80x50 frame
+;
+; Source:
+;   DS:8000h
+;
+; Destination:
+;   VGA A000:0000
+;
+; Scaling:
+;   80x50 -> 320x200
+;   every pixel becomes a 4x4 block
+; ================================================================
+
+video_draw_frame:
+
+        push ax
+        push bx
+        push cx
+        push dx
+        push si
+        push di
+        push bp
+        push es
+
+        cld
+
+        ; VGA framebuffer
+        mov ax, 0A000h
+        mov es, ax
+
+        ; Raw frame
+        mov si, 8000h
+
+        ; Start of framebuffer
+        xor di, di
+
+        ; 50 source rows
+        mov bp, 50
+
+
+.row_loop:
+
+        ; Remember beginning of this source row
+        mov bx, si
+
+        ; Repeat each row four times
+        mov dx, 4
+
+
+.vertical_loop:
+
+        mov si, bx
+
+        ; 80 source pixels
+        mov cx, 80
+
+
+.pixel_loop:
+
+        lodsb
+
+        ; Put same palette index into AH and AL
+        ; so STOSW writes two identical pixels
+
+        mov ah, al
+
+        ; Four horizontal pixels
+        stosw
+        stosw
+
+        loop .pixel_loop
+
+
+        dec dx
+        jnz .vertical_loop
+
+
+        ; Move to next 80-byte source row
+        mov si, bx
+        add si, 80
+
+        dec bp
+        jnz .row_loop
+
+
+        pop es
+        pop bp
+        pop di
+        pop si
+        pop dx
+        pop cx
+        pop bx
+        pop ax
+
+        ret
+
+
+
+; ================================================================
+; VIDEO data
+; ================================================================
+
+otherside_video_string db 'VIDEO', 0
+
+video_filename db 'V01.RAW', 0
+
+video_frame dw 1
+
+video_finished_msg db 'Video finished.', 0
+video_error_msg    db 'VIDEO ERROR: frame missing or invalid.', 0
 
