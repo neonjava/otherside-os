@@ -316,54 +316,88 @@ kern_warning:
 ; ------------------------------------------------------------------
 
 list_directory:
-	mov cx,	0			; Counter
+        mov si, dir_header
+        call os_print_string
+        call os_print_newline
+        call os_print_newline
 
-	mov ax, dirlist			; Get list of files on disk
-	call os_get_file_list
+        mov cx, 0                       ; File separator counter
 
-	mov si, dirlist
+        mov ax, dirlist                 ; Get list of files on disk
+        call os_get_file_list
+
+        mov si, dirlist
+
+        cmp byte [si], 0                ; Empty directory?
+        je .empty_directory
 
 .set_column:
-	; Put the cursor in the correct column.
-	call os_get_cursor_pos
+        call os_get_cursor_pos
 
-	mov ax, cx
-	and al, 0x03
-	mov bl, 20
-	mul bl
+        mov ax, cx
+        and al, 0x03
+        mov bl, 20
+        mul bl
 
-	mov dl, al
-	call os_move_cursor
+        mov dl, al
+        call os_move_cursor
 
-	mov ah, 0Eh			; BIOS teletype function
+        mov ah, 0Eh                     ; BIOS teletype function
+
 .next_char:
-	lodsb
+        lodsb
 
-	cmp al, ','
-	je .next_filename
+        cmp al, ','
+        je .next_filename
 
-	cmp al, 0
-	je .done
+        cmp al, 0
+        je .done
 
-	int 10h
-	jmp .next_char
+        int 10h
+        jmp .next_char
 
 .next_filename:
-	inc cx
+        inc cx
 
-	mov ax, cx
-	and ax, 03h
+        mov ax, cx
+        and ax, 03h
 
-	cmp ax, 0			; New line every 4th filename.
-	jne .set_column
+        cmp ax, 0                       ; New line every 4th filename
+        jne .set_column
 
-	call os_print_newline
-	jmp .set_column
+        call os_print_newline
+        jmp .set_column
 
 .done:
-	call os_print_newline
-	jmp get_cmd
+        inc cx                          ; Final filename has no comma
 
+        call os_print_newline
+        call os_print_newline
+
+        mov si, dir_separator
+        call os_print_string
+        call os_print_newline
+
+        mov si, dir_count_msg
+        call os_print_string
+
+        mov ax, cx
+        call os_int_to_string
+        mov si, ax
+        call os_print_string
+        call os_print_newline
+
+        mov si, dir_separator
+        call os_print_string
+        call os_print_newline
+
+        jmp get_cmd
+
+.empty_directory:
+        mov si, dir_empty_msg
+        call os_print_string
+        call os_print_newline
+        jmp get_cmd
 
 ; ------------------------------------------------------------------
 
@@ -1031,3 +1065,11 @@ about_text db 'OtherSide OS', 13, 10
 motd_string db 'MOTD', 0
 motd_text db 'Welcome to the Other Side.', 13, 10
           db 'Explore. Build. Break. Rebuild.', 13, 10, 0
+
+; ------------------------------------------------------------------
+; Week 7 - Directory listing enhancement
+
+dir_header      db '=== OtherSide File System ===', 0
+dir_separator   db '-----------------------------', 0
+dir_count_msg   db 'Total Files: ', 0
+dir_empty_msg   db 'No files found.', 0
