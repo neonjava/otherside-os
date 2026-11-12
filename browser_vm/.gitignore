@@ -1,0 +1,5 @@
+*.qcow2
+*.qcow2.part
+*.iso
+*.flp
+*.BIN

@@ -1,0 +1,49 @@
+#cloud-config
+users:
+  - name: gmu
+    gecos: GMU Browser
+    groups: audio,video,sudo
+    sudo: ALL=(ALL) NOPASSWD:ALL
+    shell: /bin/bash
+    lock_passwd: true
+package_update: true
+package_upgrade: false
+packages:
+  # The genericcloud kernel has no sound or VGA DRM drivers; use the full one.
+  - linux-image-amd64
+  - xorg
+  - lightdm
+  - xfce4
+  - firefox-esr
+  - ffmpeg
+  - pulseaudio
+  - pavucontrol
+  - alsa-utils
+  - fonts-dejavu
+write_files:
+  - path: /etc/lightdm/lightdm.conf.d/50-gmu-browser.conf
+    permissions: '0644'
+    content: |
+      [Seat:*]
+      autologin-user=gmu
+      autologin-user-timeout=0
+      user-session=xfce
+  # System-wide autostart: the gmu user does not exist yet when write_files runs.
+  - path: /etc/xdg/autostart/youtube.desktop
+    permissions: '0644'
+    content: |
+      [Desktop Entry]
+      Type=Application
+      Name=YouTube
+      Exec=firefox-esr https://www.youtube.com
+      Terminal=false
+      X-GNOME-Autostart-enabled=true
+runcmd:
+  - [sh, -c, "DEBIAN_FRONTEND=noninteractive apt-get purge -y 'linux-image-*-cloud-amd64' linux-image-cloud-amd64 || true"]
+  - [update-grub]
+  - [systemctl, enable, lightdm]
+  - [systemctl, set-default, graphical.target]
+power_state:
+  mode: reboot
+  timeout: 30
+  condition: true
