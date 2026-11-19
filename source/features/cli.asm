@@ -129,6 +129,10 @@ get_cmd:				; Main processing loop
         call os_string_compare
         jc near play_otherside_video
 
+        mov di, bootdebian_string       ; 'BOOTDEBIAN' entered?
+        call os_string_compare
+        jc near boot_debian
+
 ; If the user hasn't entered any of the above commands, then we
 	; need to check for an executable file -- .BIN or .BAS, and the
 	; user may not have provided the extension
@@ -1056,6 +1060,7 @@ exit:
 				db 'ABOUT     - About OtherSide OS', 13, 10
 				db 'MOTD      - Message of the day', 13, 10
 				db 'SNAKE     - Play Snake Game', 13, 10
+				db 'BOOTDEBIAN- Boot Debian + YouTube', 13, 10
 				db 'HELP      - Show this help', 13, 10
 				db 'EXIT      - Exit command line', 13, 10, 0
 	invalid_msg		db 'No such command or program', 13, 10, 0
@@ -1714,6 +1719,65 @@ video_draw_frame:
         ret
 
 
+
+; ================================================================
+; BOOTDEBIAN - chain-load the Debian browser disk (BIOS drive 80h)
+; Reads the hard disk's boot sector to 0000:7C00 and jumps to it,
+; handing the whole machine over to GRUB/Linux.
+; ================================================================
+
+boot_debian:
+        mov si, bootdebian_msg
+        call os_print_string
+
+        mov byte [bootdebian_tries], 3
+.read:
+        xor ax, ax
+        mov es, ax
+        mov bx, 7C00h
+        mov ax, 0201h                   ; AH=02 read, AL=1 sector
+        mov cx, 0001h                   ; cylinder 0, sector 1
+        xor dh, dh                      ; head 0
+        mov dl, 80h                     ; first hard disk
+        int 13h
+        jnc .loaded
+        xor ah, ah                      ; reset disk and retry
+        mov dl, 80h
+        int 13h
+        dec byte [bootdebian_tries]
+        jnz .read
+        jmp .fail
+
+.loaded:
+        cmp word [es:7DFEh], 0AA55h     ; valid boot signature?
+        jne .fail
+
+        mov ax, 0003h                   ; clean text mode for GRUB
+        int 10h
+
+        ; Boot sector expects: DL = drive, CS:IP = 0000:7C00
+        cli
+        xor ax, ax
+        mov ds, ax
+        mov es, ax
+        mov ss, ax
+        mov sp, 7C00h
+        sti
+        mov dl, 80h
+        jmp 0000h:7C00h
+
+.fail:
+        push cs
+        pop es
+        mov si, bootdebian_err
+        call os_print_string
+        jmp get_cmd
+
+bootdebian_string db 'BOOTDEBIAN', 0
+bootdebian_msg    db 'Booting Debian browser system...', 13, 10, 0
+bootdebian_err    db 'ERROR: Debian disk missing or not bootable.', 13, 10
+                  db 'Start with ./browser_vm/run.sh', 13, 10, 0
+bootdebian_tries  db 0
 
 ; ================================================================
 ; VIDEO data
