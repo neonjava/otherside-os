@@ -569,6 +569,58 @@ static int mouse_send(u8 b)
     return inb(0x60) == 0xFA;
 }
 
+/* VMware absolute mouse ("vmmouse"), emulated by QEMU/VirtualBox/VMware.
+   It reports the host pointer position directly, so no mouse grab is
+   needed and the cursor always follows the real pointer. */
+static int vm_abs;
+
+static u32 vmport(u32 cmd, u32 arg, u32 *b, u32 *c, u32 *d)
+{
+    u32 a = 0x564D5868, bb = arg, cc = cmd, dd = 0x5658;
+    __asm__ volatile ("inl %%dx, %%eax"
+                      : "+a"(a), "+b"(bb), "+c"(cc), "+d"(dd) : : "memory");
+    if (b) *b = bb;
+    if (c) *c = cc;
+    if (d) *d = dd;
+    return a;
+}
+
+static void vmmouse_init(void)
+{
+    u32 b;
+    vm_abs = 0;
+    vmport(10, 0, &b, 0, 0);                         /* GETVERSION */
+    if (b != 0x564D5868) return;
+    vmport(41, 0x45414552, 0, 0, 0);                 /* CMD: read id */
+    if ((vmport(40, 0, 0, 0, 0) & 0xFFFF) != 1) return;
+    if (vmport(39, 1, 0, 0, 0) != 0x3442554A) return;
+    vmport(41, 0x53424152, 0, 0, 0);                 /* CMD: absolute */
+    vm_abs = 1;
+}
+
+static void vmmouse_shutdown(void)
+{
+    if (vm_abs) vmport(41, 0xF5, 0, 0, 0);           /* CMD: disable */
+    vm_abs = 0;
+}
+
+static int vmmouse_poll(void)
+{
+    int changed = 0;
+    for (;;) {
+        u32 st = vmport(40, 0, 0, 0, 0), x, y;
+        u32 btn;
+        if ((st & 0xFFFF0000u) == 0xFFFF0000u) { vmmouse_init(); return 1; }
+        if ((st & 0xFFFF) < 4) break;
+        btn = vmport(39, 4, &x, &y, 0);
+        mx = (int)((x & 0xFFFF) * W >> 16);
+        my = (int)((y & 0xFFFF) * H >> 16);
+        mbtn = (u8)(((btn & 0x20) ? 1 : 0) | ((btn & 0x10) ? 2 : 0));
+        changed = 1;
+    }
+    return changed;
+}
+
 static void mouse_init(void)
 {
     __asm__ volatile ("cli");
@@ -579,11 +631,13 @@ static void mouse_init(void)
     mouse_ok = mouse_send(0xF6);
     if (mouse_ok) mouse_ok = mouse_send(0xF4);
     __asm__ volatile ("sti");
+    if (mouse_ok) vmmouse_init();
 }
 
 static void mouse_shutdown(void)
 {
     u16 n;
+    vmmouse_shutdown();
     __asm__ volatile ("cli");
     mouse_send(0xF5);
     for (n = 0; n < 64 && (inb(0x64) & 0x21) == 0x21; n++) inb(0x60);
@@ -606,6 +660,7 @@ static int mouse_poll(void)
         if (pkt_n < 3) continue;
         pkt_n = 0;
         if (pkt[0] & 0xC0) continue;
+        if (vm_abs) continue;          /* position comes from vmmouse */
         {
             int dx = (int)pkt[1] - ((pkt[0] << 4) & 0x100);
             int dy = (int)pkt[2] - ((pkt[0] << 3) & 0x100);
@@ -626,6 +681,7 @@ static int mouse_poll(void)
             changed = 1;
         }
     }
+    if (vm_abs && vmmouse_poll()) changed = 1;
     return changed;
 }
 
@@ -1632,7 +1688,7 @@ static void draw_small(const Win *w)
         text(x, y, "OtherSide OS 5.1", C_TITLE2); y += 12;
         text(x, y, "Based on MikeOS 4.7", C_INK); y += 10;
         text(x, y, "VGA 320x200, 256 col", C_INK); y += 10;
-        text(x, y, mouse_ok ? "PS/2 mouse: online" : "PS/2 mouse: none", C_INK); y += 10;
+        text(x, y, vm_abs ? "Mouse: absolute" : mouse_ok ? "Mouse: PS/2" : "Mouse: none", C_INK); y += 10;
         str_cpy(buf, "Base memory: ");
         ultoa(base_memory_kb(), num);
         str_cat(buf, num);
