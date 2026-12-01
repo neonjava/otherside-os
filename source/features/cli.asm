@@ -8,6 +8,9 @@
 
 
 os_command_line:
+	cmp byte [cli_oneshot], 0	; Launched from the desktop? Skip banner
+	jne get_cmd
+
 	call os_clear_screen
 
 	mov si, version_msg
@@ -21,6 +24,11 @@ get_cmd:				; Main processing loop
 	mov cx, 32
 	rep stosb
 
+	cmp byte [cli_oneshot], 1	; Desktop asked us to run one command
+	je .oneshot_run
+	cmp byte [cli_oneshot], 2	; ...and that command has finished
+	je .oneshot_done
+
 	mov si, prompt			; Main loop; prompt for input
 	call os_print_string
 
@@ -29,7 +37,29 @@ get_cmd:				; Main processing loop
 	call os_input_string
 
 	call os_print_newline
+	jmp .process
 
+.oneshot_run:
+	mov byte [cli_oneshot], 2
+	mov si, cli_oneshot_cmd
+	mov di, input
+	call os_string_copy
+	mov si, prompt			; Echo it so it looks like it was typed
+	call os_print_string
+	mov si, input
+	call os_print_string
+	call os_print_newline
+	jmp .process
+
+.oneshot_done:
+	mov byte [cli_oneshot], 0
+	call os_print_newline
+	mov si, oneshot_return_msg
+	call os_print_string
+	call os_wait_for_key
+	ret				; Back to the desktop
+
+.process:
 	mov ax, input			; Remove trailing spaces
 	call os_string_chomp
 
@@ -1028,6 +1058,10 @@ type_name:
 exit:
 	ret
 
+	cli_oneshot		db 0	; 0 = normal, 1 = run cmd, 2 = done
+	cli_oneshot_cmd		times 64 db 0
+	oneshot_return_msg	db 'Press any key to return to the desktop...', 0
+
 
 ; =====================================================================
 
@@ -1070,7 +1104,7 @@ exit:
 	exists_msg		db 'Target file already exists!', 13, 10, 0
 	finished_msg		db '>>> Program finished, press any key to continue...', 0
 
-	version_msg		db 'GMU OS ', MIKEOS_VER, 13, 10, 0
+	version_msg		db 'OtherSide OS ', MIKEOS_VER, ' (MikeOS 4.7 based)', 13, 10, 0
 
 	exit_string		db 'EXIT', 0
 	help_string		db 'HELP', 0

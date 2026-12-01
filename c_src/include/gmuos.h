@@ -267,16 +267,31 @@ static inline void gmu_put_str(gmu_u8 row, gmu_u8 col, const char *str, gmu_u8 a
     }
 }
 
+/* Program entry. The kernel calls us with SS = 0 (its own stack) and
+ * DS = 2000h. We switch to a private stack at 2000:FFF0 so SS = DS (pointers
+ * to local variables then work), and restore the kernel's SS:ESP on return
+ * so the CLI / desktop that launched us can continue safely. */
 #define GMU_C_ENTRY(main_function) \
-    __attribute__((naked, section(".text.start"), used)) \
-    void _start(void) { \
-        __asm__ volatile ( \
-            "popw %ax\n\t" \
-            "movl $0x0000fff0, %esp\n\t" \
-            "pushw %ax\n\t" \
-            "calll " #main_function "\n\t" \
-            "retw\n\t" \
-        ); \
-    }
+    gmu_u16 gmu_saved_ss = 1; \
+    gmu_u32 gmu_saved_esp = 1; \
+    __asm__ ( \
+        ".section .text.start,\"ax\"\n" \
+        ".globl _start\n" \
+        "_start:\n" \
+        "    movw %ss, gmu_saved_ss\n" \
+        "    movl %esp, gmu_saved_esp\n" \
+        "    cli\n" \
+        "    movw %ds, %ax\n" \
+        "    movw %ax, %ss\n" \
+        "    movl $0x0000fff0, %esp\n" \
+        "    sti\n" \
+        "    calll " #main_function "\n" \
+        "    cli\n" \
+        "    movw gmu_saved_ss, %ss\n" \
+        "    movl gmu_saved_esp, %esp\n" \
+        "    sti\n" \
+        "    retw\n" \
+        ".text\n" \
+    );
 
 #endif

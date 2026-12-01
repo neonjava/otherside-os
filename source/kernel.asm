@@ -15,7 +15,7 @@
 	CPU 386				; pusha offsets depends on a 386 or better
 					; FS and GS require a 386 or better
 
-	%DEFINE MIKEOS_VER '4.7.0'	; OS version number
+	%DEFINE MIKEOS_VER '5.0.0'	; OS version number
 	%DEFINE MIKEOS_API_VER 18	; API version for programs to check
 
 	; GMU derivative identity (student-facing branding)
@@ -184,6 +184,61 @@ no_autorun_bin:
 	; a menu-driven program selector, or a command-line interface
 
 option_screen:
+	; OtherSide 5.0: boot into the graphical desktop if DESKTOP.BIN exists.
+	; The desktop returns AX = 0 for the full command line, or AX = pointer
+	; to a command string (e.g. 'SNAKE') which the CLI runs once.
+	mov ax, desktop_file_name
+	call os_file_exists
+	jc classic_option_screen
+
+	mov ax, desktop_file_name
+	mov cx, 32768
+	call os_load_file
+	jc classic_option_screen
+
+	mov ax, [desktop_runs]		; Desktop shows the splash only when AX = 0
+	inc word [desktop_runs]
+	xor bx, bx
+	xor cx, cx
+	xor dx, dx
+	xor si, si
+	xor di, di
+	call 32768
+
+	push ax
+	mov ax, 0003h			; Back to 80x25 text mode
+	int 10h
+	mov ax, 1003h			; Bright colours, no blinking
+	mov bx, 0
+	int 10h
+	call os_clear_screen
+	pop si
+
+	cmp si, 0
+	je .full_cli
+
+	mov di, cli_oneshot_cmd		; Copy command before anything reloads 8000h
+	mov cx, 63
+.copy:
+	lodsb
+	stosb
+	cmp al, 0
+	je .copied
+	loop .copy
+	mov byte [di], 0
+.copied:
+	mov byte [cli_oneshot], 1
+	call os_command_line
+	jmp option_screen
+
+.full_cli:
+	call os_command_line
+	jmp option_screen
+
+	desktop_file_name	db 'DESKTOP.BIN', 0
+	desktop_runs		dw 0
+
+classic_option_screen:
 	mov ax, os_init_msg		; Set up the welcome screen
 	mov bx, os_version_msg
 	mov cx, 10011111b		; Colour: white text on light blue

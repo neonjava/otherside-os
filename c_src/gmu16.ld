@@ -9,6 +9,6 @@ SECTIONS
     .text : { *(.text.start*) *(.text*) }
     .rodata : { *(.rodata*) }
     .data : { *(.data*) }
-    .bss : { *(.bss*) *(COMMON) }
+    .bss : { __bss_start = .; *(.bss*) *(COMMON) __bss_end = .; }
     /DISCARD/ : { *(.comment*) *(.note*) *(.eh_frame*) *(.got*) *(.got.plt*) }
 }
