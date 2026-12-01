@@ -592,8 +592,16 @@ static void vmmouse_init(void)
     vmport(10, 0, &b, 0, 0);                         /* GETVERSION */
     if (b != 0x564D5868) return;
     vmport(41, 0x45414552, 0, 0, 0);                 /* CMD: read id */
-    if ((vmport(40, 0, 0, 0, 0) & 0xFFFF) != 1) return;
-    if (vmport(39, 1, 0, 0, 0) != 0x3442554A) return;
+    /* The queue can still hold events from before the desktop was last
+       closed; read everything and look for the id word among them. */
+    {
+        u32 n = vmport(40, 0, 0, 0, 0);
+        int found = 0;
+        if ((n & 0xFFFF0000u) == 0xFFFF0000u) return;
+        n &= 0xFFFF;
+        while (n--) if (vmport(39, 1, 0, 0, 0) == 0x3442554A) found = 1;
+        if (!found) return;
+    }
     vmport(41, 0x53424152, 0, 0, 0);                 /* CMD: absolute */
     vm_abs = 1;
 }
@@ -749,19 +757,19 @@ static int read_sector(u16 lba, u16 seg, u16 off)
         u16 ax = 0x0201;
         u16 cx = (u16)((cyl << 8) | sec);
         u16 dx = (u16)(head << 8);
-        u8 failed;
+        /* AX becomes 0 on success, FFFFh if the BIOS set carry (error) */
         __asm__ volatile ("pushw %%es\n\t"
                           "pushl %%ebp\n\t"
                           "movw %[seg], %%es\n\t"
                           "stc\n\t"
                           "int $0x13\n\t"
-                          "setc %[f]\n\t"
+                          "sbbw %%ax, %%ax\n\t"
                           "popl %%ebp\n\t"
                           "popw %%es"
-                          : "+a"(ax), [f] "=m"(failed)
-                          : "b"(off), "c"(cx), "d"(dx), [seg] "S"(seg)
+                          : "+a"(ax), "+d"(dx)
+                          : "b"(off), "c"(cx), [seg] "S"(seg)
                           : "memory", "cc");
-        if (!failed) return 1;
+        if (ax == 0) return 1;
         ax = 0;
         __asm__ volatile ("pushl %%ebp\n\tint $0x13\n\tpopl %%ebp"
                           : "+a"(ax) : "d"((u16)0) : "memory", "cc");
@@ -963,7 +971,7 @@ static int is_double(int id)
 
 static int want_exit;
 static u16 exit_result;
-static char exit_cmd[16];
+static char exit_cmd[32];
 
 static void toast(const char *msg)
 {
@@ -1187,9 +1195,13 @@ static void ex_open(int fi, int view_only)
         show_image(fi);
         break;
     case K_MEDIA:
-        if (f->name[0] == 'V' && f->name[1] >= '0' && f->name[1] <= '9') launch("Video", "VIDEO");
-        else if (str_eq(f->name, "FAAH.RAW")) launch("Sound", "FAAH");
-        else show_msg("No player for this file.");
+        if (f->name[0] == 'V' && f->name[1] >= '0' && f->name[1] <= '9') launch("Video", "!MEDIA.BIN VIDEO");
+        else {
+            char cmd[32];
+            str_cpy(cmd, "!MEDIA.BIN ");
+            str_cat(cmd, f->name);
+            launch(f->name, cmd);
+        }
         break;
     default:
         info_file = fi;
@@ -1856,9 +1868,9 @@ static void do_action(int a)
     case A_CALC:     open_win(WT_CALC); break;
     case A_CLOCK:    open_win(WT_CLOCK); break;
     case A_SETTINGS: open_win(WT_SETTINGS); break;
-    case A_SNAKE:    launch("Snake", "SNAKE"); break;
-    case A_VIDEO:    launch("Video", "VIDEO"); break;
-    case A_SOUND:    launch("Sound", "FAAH"); break;
+    case A_SNAKE:    launch("Snake", "!SNAKE"); break;
+    case A_VIDEO:    launch("Video", "!MEDIA.BIN VIDEO"); break;
+    case A_SOUND:    launch("Sound", "!MEDIA.BIN FAAH.RAW"); break;
     case A_DEBIAN:   launch("Debian", "BOOTDEBIAN"); break;
     case A_POWER:    open_win(WT_POWER); break;
     case A_ABOUT:    open_win(WT_ABOUT); break;

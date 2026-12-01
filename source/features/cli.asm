@@ -41,9 +41,17 @@ get_cmd:				; Main processing loop
 
 .oneshot_run:
 	mov byte [cli_oneshot], 2
+	mov byte [cli_quiet], 0
 	mov si, cli_oneshot_cmd
+	cmp byte [si], '!'		; '!CMD' = quiet: no echo, no key wait
+	jne .oneshot_copy
+	mov byte [cli_quiet], 1
+	inc si
+.oneshot_copy:
 	mov di, input
 	call os_string_copy
+	cmp byte [cli_quiet], 1
+	je .process
 	mov si, prompt			; Echo it so it looks like it was typed
 	call os_print_string
 	mov si, input
@@ -53,10 +61,13 @@ get_cmd:				; Main processing loop
 
 .oneshot_done:
 	mov byte [cli_oneshot], 0
+	cmp byte [cli_quiet], 1
+	je .oneshot_quiet
 	call os_print_newline
 	mov si, oneshot_return_msg
 	call os_print_string
 	call os_wait_for_key
+.oneshot_quiet:
 	ret				; Back to the desktop
 
 .process:
@@ -1059,6 +1070,7 @@ exit:
 	ret
 
 	cli_oneshot		db 0	; 0 = normal, 1 = run cmd, 2 = done
+	cli_quiet		db 0	; 1 = command came as '!CMD' 
 	cli_oneshot_cmd		times 64 db 0
 	oneshot_return_msg	db 'Press any key to return to the desktop...', 0
 

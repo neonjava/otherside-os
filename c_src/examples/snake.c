@@ -16,10 +16,10 @@
 #include "gmuos.h"
 
 /* Arena Boundaries (80x25 text screen) */
-#define ARENA_X1 2
-#define ARENA_X2 77
-#define ARENA_Y1 2
-#define ARENA_Y2 22
+#define ARENA_X1 0
+#define ARENA_X2 79
+#define ARENA_Y1 1
+#define ARENA_Y2 24
 
 #define MAX_SNAKE_LEN 512
 
@@ -160,27 +160,18 @@ static void draw_header(void)
     for (c = 0; c < 80; c++) {
         gmu_put_cell(0, c, ' ', ATTR_HEADER);
     }
-    gmu_put_str(0, 1, "GMU OS SNAKE", ATTR_HEADER);
-    gmu_put_str(0, 16, "| Score:", ATTR_HEADER);
-    print_uint(0, 25, score, 4, 0x1E);
-    gmu_put_str(0, 31, "| High:", ATTR_HEADER);
-    print_uint(0, 39, high_score, 4, 0x1E);
-    gmu_put_str(0, 45, "| Len:", ATTR_HEADER);
-    print_uint(0, 52, snake_len, 3, 0x1A);
-    gmu_put_str(0, 57, "| Speed:", ATTR_HEADER);
-    print_uint(0, 66, (gmu_u16)(score / 50 + 1), 2, 0x1F);
+    gmu_put_str(0, 2, "SNAKE", ATTR_HEADER);
+    gmu_put_str(0, 24, "Score", ATTR_HEADER);
+    print_uint(0, 30, score, 4, 0x1E);
+    gmu_put_str(0, 40, "Best", ATTR_HEADER);
+    print_uint(0, 45, high_score, 4, 0x1E);
+    gmu_put_str(0, 62, "P pause  Esc quit", ATTR_HEADER);
 }
 
 /* Draw arena box and control legend */
 static void draw_arena(void)
 {
     gmu_u8 r, c;
-
-    /* Row 1: Controller legend */
-    for (c = 0; c < 80; c++) {
-        gmu_put_cell(1, c, ' ', ATTR_CONTROLS);
-    }
-    gmu_put_str(1, 2, "Controls: [^] Up  [v] Down  [<] Left  [>] Right / WASD | [P] Pause [ESC] Exit", ATTR_CONTROLS);
 
     /* Clear inside arena */
     for (r = ARENA_Y1 + 1; r < ARENA_Y2; r++) {
@@ -206,18 +197,6 @@ static void draw_arena(void)
     gmu_put_cell(ARENA_Y1, ARENA_X2, GLYPH_COR_TR, ATTR_BORDER);
     gmu_put_cell(ARENA_Y2, ARENA_X1, GLYPH_COR_BL, ATTR_BORDER);
     gmu_put_cell(ARENA_Y2, ARENA_X2, GLYPH_COR_BR, ATTR_BORDER);
-
-    /* Row 23: Helpful hint */
-    for (c = 0; c < 80; c++) {
-        gmu_put_cell(23, c, ' ', ATTR_STATUS);
-    }
-    gmu_put_str(23, 2, "Eat '*' food to grow! Screen edges wrap around. Avoid your own tail!", ATTR_STATUS);
-
-    /* Row 24: Footer */
-    for (c = 0; c < 80; c++) {
-        gmu_put_cell(24, c, ' ', ATTR_FOOTER);
-    }
-    gmu_put_str(24, 2, "GM University OS PBL - OtherSide OS 16-bit C Snake", ATTR_FOOTER);
 }
 
 /* Head glyph reflecting the travel direction */
@@ -353,7 +332,7 @@ static gmu_u8 show_game_over(void)
     print_uint(12, 41, high_score, 4, 0x4E);
 
     gmu_put_str(14, 25, "[ENTER / SPACE] Play Again", ATTR_GAMEOVER);
-    gmu_put_str(15, 25, "[ESC] Return to GMU OS", ATTR_GAMEOVER);
+    gmu_put_str(15, 25, "[ESC] Back to desktop", ATTR_GAMEOVER);
 
     while (1) {
         key = gmu_wait_key();
