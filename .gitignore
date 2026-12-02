@@ -1,0 +1,11 @@
+# build intermediates (rebuilt by build-otherside.sh)
+c_src/build/
+*.o
+
+# local backups made while editing
+*.before_*
+*backup
+
+# editor / OS junk
+*~
+.DS_Store
