@@ -727,16 +727,21 @@ static void pci_write(u8 bus, u8 dev, u8 fn, u8 reg, u32 v)
 /* Host link: ivshmem shared memory filled by hostlink/hostlink.py    */
 /* ------------------------------------------------------------------ */
 
-#define HL_FRAME   0x1000u
-#define HL_SAVE    0x10000u
-#define HL_PAL     0x1FA00u
+#define HL_SLOT0    0x1000u        /* frame slots: the host fills one while */
+#define HL_SLOT1    0x27000u       /* we copy the other (slot = seq & 1)    */
+#define HL_SLOTPAL  0xFC00u        /* + per-frame palette (120 x RGB)       */
+#define HL_SAVE     0x11000u
+#define HL_PAL      0x20C00u
+#define HL_THUMBS   0x21000u
+#define HL_RESULTS  0x200u
+#define HL_HDR      0x180
 
 static u32 hl_base;                 /* physical address, 0 = not present */
-static u8 hl_hdr[128];
+static u8 hl_hdr[HL_HDR];
 
 static u32 hl_u32(int off) { return *(u32 *)(hl_hdr + off); }
 
-static int hl_read_hdr(void) { return hl_base && bios_move(hl_base, phys_of(hl_hdr), 128); }
+static int hl_read_hdr(void) { return hl_base && bios_move(hl_base, phys_of(hl_hdr), HL_HDR); }
 
 static int hostlink_find(void)
 {
@@ -750,7 +755,8 @@ static int hostlink_find(void)
         cmd = pci_read(0, dev, 0, 4);
         if (!(cmd & 2)) pci_write(0, dev, 0, 4, cmd | 2);
         hl_base = bar & 0xFFFFFFF0u;
-        if (hl_read_hdr() && hl_hdr[0] == 'O' && hl_hdr[1] == 'S' && hl_hdr[2] == 'C' && hl_hdr[3] == 'A')
+        if (hl_read_hdr() && hl_hdr[0] == 'O' && hl_hdr[1] == 'S' && hl_hdr[2] == 'C' && hl_hdr[3] == 'A'
+            && hl_hdr[5] == '2')
             return 1;
         hl_base = 0;
     }
@@ -759,7 +765,78 @@ static int hostlink_find(void)
 
 /* guest -> host block at 0x40: want, save_req, flags, save_kind */
 static u32 hl_guest[4];
-static void hl_push(void) { if (hl_base) bios_move(phys_of(hl_guest), hl_base + 0x40, 16); }
+/* guest -> host block at 0x80: source, command, query text */
+static struct {
+    u32 source, cmd_seq, cmd, a1, a2, a3, r[6];
+    char text[48];
+} hl_g2;
+
+static void hl_push(void)
+{
+    if (!hl_base) return;
+    bios_move(phys_of(hl_guest), hl_base + 0x40, 16);
+    bios_move(phys_of(&hl_g2), hl_base + 0x80, sizeof hl_g2);
+}
+
+/* send a command (waits up to ~60 ms for the previous one); 1 = sent */
+static int hl_cmd(u32 cmd, u32 a1, u32 a2, u32 a3)
+{
+    int t;
+    if (!hl_base) return 0;
+    for (t = 0; t < 30; t++) {
+        hl_read_hdr();
+        if (hl_u32(0x100) == hl_g2.cmd_seq) break;
+        sleep_us(2000);
+    }
+    if (t == 30) return 0;
+    hl_g2.cmd = cmd; hl_g2.a1 = a1; hl_g2.a2 = a2; hl_g2.a3 = a3;
+    hl_g2.cmd_seq++;
+    hl_push();
+    return 1;
+}
+
+/* keep the host source running; call every loop */
+static void hl_want(u32 source)
+{
+    hl_guest[0]++;
+    hl_g2.source = source;
+    hl_push();
+    hl_read_hdr();
+}
+
+/* adaptive-palette frames use indices 16..135; every other frame we shift
+ * them to 136..255 so the new palette never touches the one on screen */
+static u8 hl_half;
+static u8 hl_palbuf[360];
+
+static void shift_backbuffer(void)
+{
+    __asm__ volatile ("pushw %%es\n\tmovw $0x3000, %%ax\n\tmovw %%ax, %%es\n\t"
+                      "xorl %%edi, %%edi\n\tmovl $16000, %%ecx\n"
+                      "1:\taddl $0x78787878, %%es:(%%edi)\n\taddl $4, %%edi\n\tloop 1b\n\t"
+                      "popw %%es"
+                      : : : "eax", "ecx", "edi", "memory", "cc");
+}
+
+/* fetch the newest frame into the back buffer; 1 = new frame.
+ * Call after hl_want()/hl_read_hdr(). *last = last seen sequence. */
+static int hl_frame(u32 *last)
+{
+    u32 seq = hl_u32(0x08), slot;
+    int i;
+    if (!hl_base || seq == *last) return 0;
+    *last = seq;
+    slot = hl_base + ((seq & 1) ? HL_SLOT1 : HL_SLOT0);
+    bios_move(slot, 0x30000, 64000);
+    if (hl_u32(0x18) == 1) {
+        bios_move(slot + HL_SLOTPAL, phys_of(hl_palbuf), 360);
+        hl_half ^= 1;
+        if (hl_half) shift_backbuffer();
+        outb(0x3C8, (u8)(16 + hl_half * 120));
+        for (i = 0; i < 360; i++) outb(0x3C9, hl_palbuf[i]);
+    }
+    return 1;
+}
 
 /* send a 320x200 indexed picture (at physical src) + 6-bit palette to be saved
  * as PNG on the host; kind 0 = photo, 1 = paint */

@@ -1,5 +1,5 @@
 /*
- * OtherSide OS 5.2 - graphical desktop (DESKTOP.BIN)
+ * OtherSide OS 5.3 - graphical desktop (DESKTOP.BIN)
  *
  * VGA mode 13h (320x200, 256 colours), polled PS/2 mouse, double-buffered
  * drawing, window manager with z-order + taskbar, start menu, and apps:
@@ -1697,7 +1697,7 @@ static void draw_small(const Win *w)
     fill(w->x + 1, w->y + 13, w->w - 2, w->h - 14, C_WIN);
     switch (w->type) {
     case WT_ABOUT:
-        text(x, y, "OtherSide OS 5.2", C_TITLE2); y += 12;
+        text(x, y, "OtherSide OS 5.3", C_TITLE2); y += 12;
         text(x, y, "Based on MikeOS 4.7", C_INK); y += 10;
         text(x, y, "VGA 320x200, 256 col", C_INK); y += 10;
         text(x, y, vm_abs ? "Mouse: absolute" : mouse_ok ? "Mouse: PS/2" : "Mouse: none", C_INK); y += 10;
@@ -1842,22 +1842,23 @@ static void client_key(int wi, u8 scan, u8 ch)
 /* ------------------------------------------------------------------ */
 
 enum { A_FILES, A_TERMINAL, A_CALC, A_CLOCK, A_SETTINGS, A_SNAKE, A_VIDEO,
-       A_SOUND, A_DEBIAN, A_POWER, A_CAMERA, A_PAINT, A_GAMES, A_TOOLS, A_ABOUT, A_COUNT };
+       A_SOUND, A_DEBIAN, A_POWER, A_CAMERA, A_PAINT, A_GAMES, A_TOOLS, A_TUBE, A_SCREEN, A_ABOUT, A_COUNT };
 
 static const char *const act_label[A_COUNT] = {
     "Files", "Terminal", "Calc", "Clock", "Settings", "Snake", "Video",
-    "Sound", "Debian", "Power", "Camera", "Paint", "Games", "Tools", "About"
+    "Sound", "Debian", "Power", "Camera", "Paint", "Games", "Tools", "YouTube", "Screen", "About"
 };
 
-#define NICONS 14
+#define NICONS 16
 #define CELL_W 64
 #define CELL_H 36
 
 static int selected = -1;
 static int menu_open;
 
-static int icon_x(int i) { return 2 + (i / 5) * CELL_W; }
-static int icon_y(int i) { return 3 + (i % 5) * CELL_H; }
+/* columns of 5 (the 3rd stops above the logo), the rest in a 4th column */
+static int icon_x(int i) { return 2 + (i < 14 ? i / 5 : 3) * CELL_W; }
+static int icon_y(int i) { return 3 + (i < 14 ? i % 5 : i - 14) * CELL_H; }
 
 static void do_action(int a)
 {
@@ -1878,6 +1879,8 @@ static void do_action(int a)
     case A_PAINT:    launch("Paint", "!PAINT.BIN"); break;
     case A_GAMES:    launch("Games", "!GAMES.BIN"); break;
     case A_TOOLS:    launch("Tools", "!TOOLS.BIN"); break;
+    case A_TUBE:     launch("YouTube", "!TUBE.BIN"); break;
+    case A_SCREEN:   launch("PC Screen", "!SCREEN.BIN"); break;
     }
 }
 
@@ -1978,6 +1981,19 @@ static void draw_icon_art(int a, int ox, int oy)
         for (k = 0; k < 5; k++)
             fill(ox + 5 + k * 3, oy + 18 - (k * 7 % 11), 2, (k * 7 % 11) + 1, C_LGREEN);
         break;
+    case A_TUBE:
+        fill(ox + 1, oy + 5, 22, 15, C_LRED);
+        fill(ox, oy + 6, 24, 13, C_LRED);
+        for (k = 0; k < 6; k++) fill(ox + 9 + k, oy + 7 + k, 1, 11 - k * 2, C_WHITE);
+        break;
+    case A_SCREEN:
+        fill(ox, oy + 2, 24, 16, C_LGRAY);
+        fill(ox + 2, oy + 4, 20, 12, C_BLUE);
+        fill(ox + 4, oy + 6, 7, 5, C_LCYAN);
+        fill(ox + 12, oy + 9, 8, 5, C_YELLOW);
+        fill(ox + 10, oy + 18, 4, 3, C_LGRAY);
+        fill(ox + 6, oy + 21, 12, 2, C_LGRAY);
+        break;
     }
 }
 
@@ -1992,12 +2008,12 @@ static void draw_background(void)
         pset((int)((seed >> 8) % W), (int)((seed >> 20) % 120), (y & 3) ? C_BAR_HI : C_STAR);
     }
     for (i = 0; s[i]; i++) draw_char(150 + i * 16, 150, s[i], C_WATERMARK, 2);
-    text(254, 168, "OS 5.2", C_WATERMARK);
+    text(254, 168, "OS 5.3", C_WATERMARK);
 }
 
 static const u8 icon_act[NICONS] = {
     A_FILES, A_TERMINAL, A_CALC, A_CLOCK, A_SETTINGS, A_SNAKE, A_VIDEO,
-    A_SOUND, A_DEBIAN, A_POWER, A_CAMERA, A_PAINT, A_GAMES, A_TOOLS
+    A_SOUND, A_DEBIAN, A_POWER, A_CAMERA, A_PAINT, A_GAMES, A_TOOLS, A_TUBE, A_SCREEN
 };
 
 static void draw_icons(void)
@@ -2023,9 +2039,9 @@ static int icon_at(void)
     return -1;
 }
 
-static const u8 menu_items[] = { A_FILES, A_TERMINAL, A_CAMERA, A_PAINT, A_GAMES, A_TOOLS,
+static const u8 menu_items[] = { A_FILES, A_TERMINAL, A_TUBE, A_SCREEN, A_CAMERA, A_PAINT, A_GAMES, A_TOOLS,
                                  A_CALC, A_CLOCK, A_SETTINGS, A_SNAKE, A_DEBIAN, A_ABOUT, A_POWER };
-#define MENU_N 13
+#define MENU_N 15
 #define MENU_W 100
 #define MENU_Y (BAR_Y - 2 - MENU_N * 11 - 16)
 
@@ -2117,7 +2133,7 @@ static void splash(void)
     fill(0, 0, W, H, C_BAR);
     for (i = 0; i < 60; i++) hline(0, 40 + i, W, (u8)(C_GRAD + i / 2));
     text_center(46, "OtherSide", C_WHITE, 4);
-    text_center(86, "OS 5.2", C_ACCENT, 2);
+    text_center(86, "OS 5.3", C_ACCENT, 2);
     text_center(118, "GMU OS Project", C_LGRAY, 1);
     frame(80, 150, 160, 8, C_BAR_HI);
     blit();

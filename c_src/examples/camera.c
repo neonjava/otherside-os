@@ -9,7 +9,7 @@
  * file. QEMU maps that file into the guest as an ivshmem PCI device. We
  * find the device by scanning PCI config space, then pull each 64000-byte
  * frame from its BAR (above 1 MB) straight into our back buffer with the
- * BIOS block-move service (int 15h, AH=87h). ~20 fps of live video.
+ * BIOS block-move service (int 15h, AH=87h). Up to 30 fps of live video.
  *
  * Filters are pure palette tricks, so they cost nothing per pixel.
  * Snapshots are kept in RAM (3 slots) and can be saved to the host as PNG.
@@ -177,7 +177,7 @@ u16 camera_main(void)
 {
     int filter = F_NORMAL, mirror = 1, frozen = 0, moved, timer = 0, flash = 0, ui = 1;
     u32 last_seq = 0, beat_prev = 0;
-    u16 t_beat = 0, t_sec, t_timer = 0, want = 0;
+    u16 t_beat = 0, t_sec, t_timer = 0;
     int fps = 0, frames = 0, bridge_alive = 1, have_frame = 0;
     char buf[40];
 
@@ -219,10 +219,8 @@ u16 camera_main(void)
 
         /* talk to the host */
         if (hl_base) {
-            hl_guest[0] = ++want;
             hl_guest[2] = (u32)mirror;
-            hl_push();
-            hl_read_hdr();
+            hl_want(0);
             status = hl_u32(0x10);
             if ((u16)(ticks() - t_beat) >= 18) {           /* ~1 s */
                 bridge_alive = hl_u32(0x14) != beat_prev;
@@ -235,16 +233,15 @@ u16 camera_main(void)
         if (frozen) {
             bios_move((u32)SEG_FREEZE * 16, 0x30000, 64000);
         } else if (hl_base && status == 1 && bridge_alive) {
-            u32 seq = hl_u32(0x08);
-            if (seq != last_seq || !have_frame) {
-                bios_move(hl_base + HL_FRAME, 0x30000, 64000);
-                if (seq != last_seq) frames++;
-                last_seq = seq;
+            if (hl_frame(&last_seq)) {
+                frames++;
                 have_frame = 1;
             } else {
-                vsync();
-                if (!moved && !click && !key && !timer) continue;
-                bios_move(hl_base + HL_FRAME, 0x30000, 64000);
+                /* no new frame yet: poll again soon (30 fps webcam) */
+                if (have_frame && !moved && !click && !key && !timer) { sleep_us(2000); continue; }
+                last_seq = ~last_seq;                  /* redraw the current one */
+                hl_frame(&last_seq);
+                have_frame = 1;
             }
         } else {
             have_frame = 0;

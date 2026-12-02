@@ -8,10 +8,13 @@
 #   CAMERA=/dev/video2 ./run-otherside.sh   use another webcam
 #   CAMERA=test ./run-otherside.sh          moving test pattern instead
 #
+#   SCREEN=test ./run-otherside.sh          fake desktop for the PC Screen app
 #
-# Camera: hostlink/hostlink.py shares a 128 KB memory file with the guest
-# (QEMU ivshmem PCI device). The bridge only opens the webcam while the
-# Camera app is running, and saves photos / paintings to ~/Pictures/OtherSide.
+# Host link: hostlink/hostlink.py shares a 256 KB memory file with the guest
+# (QEMU ivshmem PCI device) and feeds it the webcam (Camera app), your real
+# desktop (PC Screen app, asks permission once) and YouTube (YouTube app,
+# needs yt-dlp; sound plays on the PC). Nothing runs unless that app is open.
+# Photos / paintings are saved to ~/Pictures/OtherSide.
 #
 # On the desktop the mouse is absolute (vmmouse): it just follows your
 # pointer, no grabbing needed. If QEMU ever grabs it, Ctrl+Alt+G releases it.
@@ -34,13 +37,13 @@ LINK_ARGS=
 if [ "$CAM" = on ] && command -v python3 >/dev/null && command -v ffmpeg >/dev/null &&
    python3 -c 'import numpy' 2>/dev/null; then
     rm -f "$LINK"
-    python3 "$ROOT/hostlink/hostlink.py" "$LINK" "${CAMERA:-/dev/video0}" &
+    python3 "$ROOT/hostlink/hostlink.py" "$LINK" "${CAMERA:-/dev/video0}" "${SCREEN:-portal}" &
     BRIDGE_PID=$!
     n=0
     while [ ! -s "$LINK" ] && [ $n -lt 50 ]; do sleep 0.1; n=$((n + 1)); done
-    LINK_ARGS="-object memory-backend-file,id=hostlink,size=128K,mem-path=$LINK,share=on -device ivshmem-plain,memdev=hostlink"
+    LINK_ARGS="-object memory-backend-file,id=hostlink,size=256K,mem-path=$LINK,share=on -device ivshmem-plain,memdev=hostlink"
 elif [ "$CAM" = on ]; then
-    echo "Camera bridge disabled (needs python3, numpy and ffmpeg)." >&2
+    echo "Host link disabled (needs python3, numpy and ffmpeg)." >&2
 fi
 
 cleanup() { [ -n "$BRIDGE_PID" ] && kill "$BRIDGE_PID" 2>/dev/null; rm -f "$LINK"; }
@@ -54,4 +57,4 @@ qemu-system-i386 -m 16 -rtc base=localtime \
     -machine vmport=on \
     $LINK_ARGS \
     -display gtk,zoom-to-fit=on,full-screen=$FULL \
-    -name "OtherSide OS 5.2"
+    -name "OtherSide OS 5.3"
