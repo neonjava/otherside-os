@@ -655,16 +655,23 @@ class Tube:
         threading.Thread(target=self._search, args=(q, self.gen), daemon=True).start()
 
     def _search(self, q, gen):
-        try:
-            out = subprocess.run([self.ytdlp(), "--no-update", "-q", "--no-warnings", "--flat-playlist",
-                                  "-J", f"ytsearch{NRES}:{q}"], capture_output=True, text=True, timeout=40)
-            entries = [e for e in json.loads(out.stdout).get("entries", []) if e.get("id")][:NRES]
-        except Exception as e:                          # noqa: BLE001
-            log("tube search:", repr(e))
-            if gen == self.gen:
-                self.state(T_ERROR, "Search failed (offline?)")
-            return
+        entries = None
+        for attempt in range(2):                        # YouTube sometimes fails once
+            try:
+                out = subprocess.run([self.ytdlp(), "--no-update", "-q", "--no-warnings", "--flat-playlist",
+                                      "-J", f"ytsearch{NRES}:{q}"], capture_output=True, text=True, timeout=40)
+                data = json.loads(out.stdout or "null") or {}
+                # unavailable videos come back as null entries: skip them
+                entries = [e for e in data.get("entries") or [] if e and e.get("id")][:NRES]
+                if entries:
+                    break
+                log("tube search: no results", (out.stderr or "").strip()[-200:])
+            except Exception as e:                      # noqa: BLE001
+                log("tube search:", repr(e))
         if gen != self.gen:
+            return
+        if not entries:
+            self.state(T_ERROR, "Search failed (offline?)" if entries is None else "No results")
             return
         self.results = entries
         m[0x200:0x200 + NRES * 128] = bytes(NRES * 128)
