@@ -9,3 +9,6 @@ c_src/build/
 # editor / OS junk
 *~
 .DS_Store
+
+# Python bytecode
+__pycache__/
