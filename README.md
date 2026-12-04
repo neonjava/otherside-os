@@ -9,9 +9,15 @@ a graphical desktop, a file explorer, games, a paint program — and a real **we
 
 ![Desktop](docs/screenshots/desktop.png)
 
-| YouTube in 16-bit | Your real desktop | Live webcam (test pattern) |
+| YouTube in 16-bit | Your real desktop (test feed) | Real webcam, 30 fps |
 |---|---|---|
 | ![YouTube](docs/screenshots/playing.png) | ![PC Screen](docs/screenshots/screen.png) | ![Camera](docs/screenshots/camera.png) |
+
+Camera filters, live from a real webcam inside the 16-bit OS:
+
+| Thermal | Sepia | Pop art |
+|---|---|---|
+| ![Thermal](docs/screenshots/camera-thermal.png) | ![Sepia](docs/screenshots/camera-sepia.png) | ![Pop art](docs/screenshots/camera-pop.png) |
 
 ## Quick start
 
