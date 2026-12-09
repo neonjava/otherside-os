@@ -4,14 +4,21 @@
 
 A 16-bit real-mode operating system built on **MikeOS 4.7 / GMU OS 0.1** for the
 *UE25CS2304 Operating System* project-based-learning course, then pushed far past it:
-a graphical desktop, a file explorer, games, a paint program — and a real **webcam**,
-**YouTube** and a live view of your **PC screen**, all running inside a BIOS-era OS.
+a graphical desktop, a file explorer, games, a paint program — and a real **web browser**,
+**webcam**, **YouTube** and a live view of your **PC screen**, all running inside a BIOS-era OS.
+It boots from a USB stick too, even on modern UEFI-only laptops.
 
 ![Desktop](docs/screenshots/desktop.png)
 
 | YouTube in 16-bit | Your real desktop (test feed) | Real webcam, 30 fps |
 |---|---|---|
 | ![YouTube](docs/screenshots/playing.png) | ![PC Screen](docs/screenshots/screen.png) | ![Camera](docs/screenshots/camera.png) |
+
+A real web browser (Chromium streamed into the 16-bit OS — pages, search, scrolling, video):
+
+| Search | Wikipedia | YouTube in the browser |
+|---|---|---|
+| ![Search](docs/screenshots/browser-search.png) | ![Wikipedia](docs/screenshots/browser-wiki.png) | ![YouTube](docs/screenshots/browser-yt.png) |
 
 Camera filters, live from a real webcam inside the 16-bit OS:
 
@@ -22,8 +29,8 @@ Camera filters, live from a real webcam inside the 16-bit OS:
 ## Quick start
 
 Requirements (Linux): `qemu-system-i386`. For building: `nasm`, `gcc`, `binutils`, `mtools`.
-For the camera / YouTube / PC Screen apps: `python3` with `numpy` and `pillow`, `ffmpeg`,
-and `yt-dlp` (YouTube only).
+For the camera / YouTube / PC Screen / Browser apps: `python3` with `numpy`, `pillow` and
+`websockets`, `ffmpeg`, `yt-dlp` (YouTube) and `chromium` (Browser).
 
 ```sh
 ./run-otherside.sh             # boot the prebuilt image in a QEMU window
@@ -40,6 +47,20 @@ and `yt-dlp` (YouTube only).
 Prebuilt floppy images are in `disk_images/` and attached to every
 [release](https://github.com/neonjava/gmu-mike-os/releases).
 
+### Boot it from a USB stick
+
+```sh
+./make-usb.sh                  # -> disk_images/otherside-usb.img (33 MB)
+sudo dd if=disk_images/otherside-usb.img of=/dev/sdX bs=1M conv=fsync
+```
+
+The stick boots on old BIOS PCs directly, and on UEFI-only PCs through
+[ReBIOS](https://github.com/ReBIOS-Project/ReBIOS) (SeaBIOS + an emulated VGA under VT-x),
+which `make-usb.sh` puts in a small EFI partition. Turn off Secure Boot and keep VT-x and VT-d
+on. The kernel tells programs which drive it booted from (service `0x00D5`), so the file
+explorer and media apps work from the stick. The webcam / YouTube / Screen / Browser apps need
+the QEMU host link and say so on real hardware.
+
 ## What's inside
 
 **Desktop (DESKTOP.BIN)** – 320×200 VGA desktop with icons, start menu, taskbar clock,
@@ -48,6 +69,7 @@ follows your pointer, and a **file explorer** (open / view / delete / info).
 
 | App | Features |
 |---|---|
+| **Browser** | real Chromium: address bar, search, back / forward / reload / home, links, forms, scrolling, live video |
 | **YouTube** | search with thumbnails, 30 fps playback, pause, seek, progress bar |
 | **Screen** | your real desktop live, zoom up to 6×, optional click-through control |
 | **Camera** | real webcam at 30 fps, 8 filters, mirror, self-timer, gallery, save PNG to PC |
@@ -60,7 +82,7 @@ follows your pointer, and a **file explorer** (open / view / delete / info).
 **CLI** (`OTHERSIDE>` prompt): `DIR`, `LS`, `CAT`, `COPY`, `REN`, `DEL`, `SIZE`, `TIME`,
 `DATE`, `VER`, `ABOUT`, `MOTD`, `BEEP`, `FAAH`, `VIDEO`, `SNAKE`, `BOOTDEBIAN`, `HELP`.
 
-## How a 16-bit OS plays YouTube
+## How a 16-bit OS plays YouTube and browses the web
 
 A real-mode OS has no USB, network or video-codec drivers, so the heavy lifting happens on
 the host and the OS talks to it through shared memory:
@@ -77,7 +99,9 @@ the host and the OS talks to it through shared memory:
 * Frames are **double-buffered** (the host writes one slot while the guest reads the other).
 * Each video frame gets its own **adaptive 120-colour palette**; the guest alternates between
   palette indices 16–135 and 136–255 so a new palette never disturbs the frame on screen.
-* Commands (search, play, seek, zoom, click) go back through a small command block.
+* Commands (search, play, seek, zoom, click, URL, typed keys) go back through a small command block.
+* The Browser runs a headless Chromium on the host in a phone-sized layout and streams it with the
+  DevTools screencast; clicks, keys and scrolling are injected with `Input.*` events.
 * A source only runs while its app is open — the webcam light is off otherwise.
 
 Details are in the comments at the top of [`hostlink/hostlink.py`](hostlink/hostlink.py) and
@@ -106,6 +130,8 @@ made during the work.
 | 5.1+ | Media players | `media.c` |
 | 5.2 | Webcam, Paint, Games, Tools, host bridge | `camera.c`, `hostlink/` |
 | 5.3 | YouTube, PC Screen, 30 fps camera, CI | `tube.c`, `screen.c` |
+| USB | Bootable USB stick (BIOS and UEFI via ReBIOS) | `make-usb.sh`, `bootload.asm` |
+| 5.4 | Web browser (Chromium streamed into the OS) | `browser.c`, `hostlink.py` |
 
 ## Repository layout
 
@@ -113,7 +139,7 @@ made during the work.
 source/              kernel and CLI (NASM, 16-bit)
 c_src/examples/      C applications (gcc -m16), one .BIN each
 c_src/include/       gmuos.h (kernel API), gui16.h (graphics/mouse/FAT12/host link)
-hostlink/            host bridge: webcam, screen capture, YouTube, saving PNGs
+hostlink/            host bridge: webcam, screen capture, YouTube, browser, saving PNGs
 programs/            files copied onto the floppy (apps, sounds, video frames)
 disk_images/         bootable floppy images
 browser_vm/          optional Debian + Firefox VM (images not committed)

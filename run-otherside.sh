@@ -57,4 +57,4 @@ qemu-system-i386 -m 16 -rtc base=localtime \
     -machine vmport=on \
     $LINK_ARGS \
     -display gtk,zoom-to-fit=on,full-screen=$FULL \
-    -name "OtherSide OS 5.3"
+    -name "OtherSide OS 5.4"

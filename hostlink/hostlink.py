@@ -10,6 +10,8 @@ can't do on its own:
                      zoomable, optional click-through remote control
   source 2  Tube     YouTube search + playback (yt-dlp + ffmpeg); the
                      sound plays on the host
+  source 3  Web      a real Chromium (headless, mobile layout) streamed
+                     with the DevTools screencast; clicks/keys/scroll go back
 
 It also saves pictures the guest sends (camera photos, Paint) as PNGs.
 
@@ -35,9 +37,12 @@ Shared memory layout (256 KB, little endian):
   0x0054  u32 saved count
   0x0060  char[32] saved file name
   -- guest --
-  0x0080  u32 source (0 camera, 1 screen, 2 tube)
+  0x0080  u32 source (0 camera, 1 screen, 2 tube, 3 web)
   0x0084  u32 cmd_seq, 0x0088 cmd, 0x008C a1, 0x0090 a2, 0x0094 a3
-  0x00B0  char[48] text argument (search query)
+  0x00B0  char[48] text argument (search query, URL, typed text)
+  commands: 1-6 tube, 20-22 screen, 30 go to URL/search, 31 mouse x y
+  buttons, 32 scroll, 33 type text, 34 key, 35 back, 36 forward,
+  37 reload, 38 home, 39 stop
   -- host --
   0x0100  u32 cmd_done (= cmd_seq once handled)
   0x0104  u32 tube state: 0 idle 1 searching 2 results 3 loading
@@ -49,8 +54,12 @@ Shared memory layout (256 KB, little endian):
   0x011C  u32 screen flags (bit 0: remote control available)
   0x0120  u32 injected clicks (guest ignores clicks right after one)
   0x0124  u16 host screen w, h
-  0x0140  char[64] now playing / screen name
+  0x0128  u32 web flags (bit 0 loading, 1 can go back, 2 can go forward)
+  0x012C  u32 web page sequence (bumped when the URL/title changes)
+  0x0130  u32 web scroll position, 0x0134 visible part (both per mille)
+  0x0140  char[64] now playing / screen name / page title
   0x0200  10 results x 128: title[80] channel[32] duration[16]
+          (web: char[128] current URL)
   0x01000 frame slot 0 (64000) + palette 0x10C00 (120 x RGB, 6-bit)
   0x11000 picture to save (64000) + palette 0x20C00 (256 x RGB, 6-bit)
   0x21000 10 thumbnails, 64x36 RGB332
@@ -72,6 +81,7 @@ import sys
 import threading
 import time
 import unicodedata
+import urllib.parse
 import urllib.request
 
 import numpy as np
@@ -89,7 +99,7 @@ NRES = 10
 NCOL = 120                      # adaptive colours per frame
 BASE = 16                       # first adaptive palette index
 
-SRC_CAMERA, SRC_SCREEN, SRC_TUBE = 0, 1, 2
+SRC_CAMERA, SRC_SCREEN, SRC_TUBE, SRC_WEB = 0, 1, 2, 3
 
 # Camera: indices 1, 2, 5, 6 are reserved for the guest's UI colours; move
 # them to their nearest neighbour in RGB332 (only the darkest blues).
@@ -842,6 +852,341 @@ class Tube:
 
 # ------------------------------------------------------------------ saving
 
+# ------------------------------------------------------------------ web browser
+
+WEB_TOP, WEB_W, WEB_H = 25, 316, 175          # where the page goes in the guest frame
+WEB_VW, WEB_VH = 395, 219                      # CSS viewport (0.8x -> 316x175)
+WEB_HOME = "https://www.bing.com/"
+WEB_UA = ("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
+          "(KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36")
+WEB_KEYS = {8: ("Backspace", 8), 9: ("Tab", 9), 13: ("Enter", 13), 27: ("Escape", 27),
+            33: ("PageUp", 33), 34: ("PageDown", 34), 35: ("End", 35), 36: ("Home", 36),
+            37: ("ArrowLeft", 37), 38: ("ArrowUp", 38), 39: ("ArrowRight", 39),
+            40: ("ArrowDown", 40), 46: ("Delete", 46)}
+
+
+def chromium_bin():
+    for b in ("chromium-browser", "chromium", "google-chrome", "google-chrome-stable"):
+        if shutil.which(b):
+            return shutil.which(b)
+    return None
+
+
+def die_with_parent():
+    """preexec_fn: the child gets SIGTERM if the bridge dies (even SIGKILL)."""
+    import ctypes
+    ctypes.CDLL("libc.so.6", use_errno=True).prctl(1, signal.SIGTERM)     # PR_SET_PDEATHSIG
+
+
+def free_profile(prof):
+    """Kill a Chromium left over from a crashed bridge that still holds the
+    profile (its SingletonLock points at "host-pid")."""
+    try:
+        pid = int(os.readlink(os.path.join(prof, "SingletonLock")).rsplit("-", 1)[1])
+        os.kill(pid, signal.SIGTERM)
+        for _ in range(30):
+            os.kill(pid, 0)
+            time.sleep(0.1)
+    except (OSError, ValueError, IndexError):
+        pass
+    for f in ("SingletonLock", "SingletonSocket", "SingletonCookie"):
+        try:
+            os.remove(os.path.join(prof, f))
+        except OSError:
+            pass
+
+
+class CDP:
+    """Minimal Chrome DevTools Protocol client (one page target)."""
+
+    def __init__(self, ws_url, on_event):
+        from websockets.sync.client import connect
+        self.ws = connect(ws_url, max_size=None, open_timeout=10)
+        self.on_event = on_event
+        self.next_id = 0
+        self.waiting = {}
+        self.lock = threading.Lock()
+        threading.Thread(target=self.reader, daemon=True).start()
+
+    def reader(self):
+        try:
+            for raw in self.ws:
+                msg = json.loads(raw)
+                if "id" in msg:
+                    ev = self.waiting.pop(msg["id"], None)
+                    if ev:
+                        ev[1] = msg
+                        ev[0].set()
+                else:
+                    try:
+                        self.on_event(msg.get("method"), msg.get("params", {}))
+                    except Exception as e:      # noqa: BLE001
+                        log("web event:", repr(e))
+        except Exception:                       # noqa: BLE001
+            pass
+        for ev in list(self.waiting.values()):
+            ev[0].set()
+
+    def send(self, method, params=None, wait=True, timeout=10):
+        with self.lock:
+            self.next_id += 1
+            i = self.next_id
+            ev = [threading.Event(), None]
+            if wait:
+                self.waiting[i] = ev
+            self.ws.send(json.dumps({"id": i, "method": method, "params": params or {}}))
+        if not wait:
+            return None
+        ev[0].wait(timeout)
+        res = ev[1] or {}
+        return res.get("result", {})
+
+    def close(self):
+        try:
+            self.ws.close()
+        except Exception:                       # noqa: BLE001
+            pass
+
+
+class Web:
+    """A real Chromium (headless) rendered into the 16-bit guest: the page is
+    streamed with Page.startScreencast (so video plays), the guest's clicks,
+    keys and scrolling are injected with Input.*; sound plays on the host."""
+
+    def __init__(self):
+        self.thread = None
+        self.stop_ev = threading.Event()
+        self.cmds = queue.Queue()
+        self.proc = None
+        self.cdp = None
+        self.buttons = 0
+        self.mx = self.my = 0
+
+    def running(self):
+        return self.thread is not None and self.thread.is_alive()
+
+    def start(self):
+        self.stop_ev.clear()
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def stop(self):
+        self.stop_ev.set()
+        if self.thread:
+            self.thread.join(5)
+        self.thread = None
+
+    # ---- chromium ----
+    def launch(self):
+        exe = chromium_bin()
+        if not exe:
+            raise RuntimeError("Chromium not installed")
+        prof = os.path.join(cfg_dir, "browser")
+        os.makedirs(prof, exist_ok=True)
+        free_profile(prof)
+        port_file = os.path.join(prof, "DevToolsActivePort")
+        if os.path.exists(port_file):
+            os.remove(port_file)
+        self.proc = subprocess.Popen(
+            [exe, "--headless=new", "--remote-debugging-port=0", f"--user-data-dir={prof}",
+             f"--window-size={WEB_VW},{WEB_VH}", f"--user-agent={WEB_UA}",
+             "--autoplay-policy=no-user-gesture-required", "--no-first-run",
+             "--no-default-browser-check", "--hide-scrollbars",
+             "--disable-blink-features=AutomationControlled", WEB_HOME],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True,
+            preexec_fn=die_with_parent)
+        for _ in range(150):
+            if os.path.exists(port_file):
+                lines = open(port_file).read().split()
+                if len(lines) >= 1 and lines[0].isdigit():
+                    port = int(lines[0])
+                    break
+            if self.proc.poll() is not None or self.stop_ev.is_set():
+                raise RuntimeError("Chromium did not start")
+            time.sleep(0.1)
+        else:
+            raise RuntimeError("Chromium did not start")
+        for _ in range(50):
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as r:
+                    pages = [t for t in json.load(r) if t.get("type") == "page"]
+                if pages:
+                    return pages[0]["webSocketDebuggerUrl"]
+            except Exception:                   # noqa: BLE001
+                pass
+            time.sleep(0.1)
+        raise RuntimeError("No browser page")
+
+    def on_event(self, method, p):
+        if method == "Page.screencastFrame":
+            self.cdp.send("Page.screencastFrameAck", {"sessionId": p["sessionId"]}, wait=False)
+            self.latest = p["data"]
+        elif method == "Page.frameStartedLoading":
+            self.loading = True
+        elif method in ("Page.frameStoppedLoading", "Page.loadEventFired"):
+            self.loading = False
+        elif method in ("Page.frameNavigated", "Page.navigatedWithinDocument"):
+            self.refresh = 0.0
+
+    def publish(self, b64):
+        import base64
+        import io
+        from PIL import Image
+        im = Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGB")
+        im = im.resize((WEB_W, WEB_H), Image.LANCZOS)
+        canvas = np.zeros((H, W, 3), np.uint8)
+        canvas[WEB_TOP:WEB_TOP + WEB_H, 0:WEB_W] = np.asarray(im)
+        idx, pal = quantize_rgb(canvas)
+        frames.put(idx, pal)
+        put32(0x10, 1)
+
+    def status(self):
+        """URL, title, history and scroll position for the guest's toolbar."""
+        r = self.cdp.send("Runtime.evaluate", {"returnByValue": True, "expression":
+            "JSON.stringify([location.href, document.title, scrollY,"
+            " Math.max(document.documentElement.scrollHeight, document.body ? document.body.scrollHeight : 0),"
+            " innerHeight])"}, timeout=3)
+        try:
+            url, title, sy, sh, ih = json.loads(r["result"]["value"])
+        except Exception:                       # noqa: BLE001
+            return
+        h = self.cdp.send("Page.getNavigationHistory", timeout=3)
+        i, n = h.get("currentIndex", 0), len(h.get("entries", []))
+        flags = (1 if self.loading else 0) | (2 if i > 0 else 0) | (4 if i < n - 1 else 0)
+        put32(0x128, flags)
+        if sh > ih > 0:
+            put32(0x130, int(min(1000, sy * 1000 / sh)))
+            put32(0x134, int(max(40, ih * 1000 / sh)))
+        else:
+            put32(0x130, 0)
+            put32(0x134, 1000)
+        if url != self.url or title != self.title:
+            self.url, self.title = url, title
+            put_str(0x140, 64, title or url)
+            put_str(0x200, 128, url)
+            put32(0x12C, u32(0x12C) + 1)
+
+    def navigate(self, text):
+        t = text.strip()
+        if not t:
+            return
+        if "://" in t or t.startswith("about:"):
+            url = t
+        elif " " not in t and "." in t:
+            url = "https://" + t
+        else:
+            url = "https://www.bing.com/search?q=" + urllib.parse.quote_plus(t)
+        self.loading = True
+        self.cdp.send("Page.navigate", {"url": url}, wait=False)
+
+    def history(self, step):
+        h = self.cdp.send("Page.getNavigationHistory", timeout=3)
+        i = h.get("currentIndex", 0) + step
+        e = h.get("entries", [])
+        if 0 <= i < len(e):
+            self.cdp.send("Page.navigateToHistoryEntry", {"entryId": e[i]["id"]}, wait=False)
+
+    def to_css(self, gx, gy):
+        return (min(max(gx, 0), WEB_W - 1) * WEB_VW / WEB_W,
+                min(max(gy - WEB_TOP, 0), WEB_H - 1) * WEB_VH / WEB_H)
+
+    def handle(self, cmd, a1, a2, a3, text):
+        c = self.cdp
+        s32 = lambda v: v - 0x100000000 if v & 0x80000000 else v     # noqa: E731
+        if cmd == 30:
+            self.navigate(text)
+        elif cmd == 31:                                 # mouse x y buttons
+            x, y = self.to_css(a1, a2)
+            c.send("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y,
+                                                 "buttons": self.buttons}, wait=False)
+            for bit, name in ((1, "left"), (2, "right")):
+                if (a3 ^ self.buttons) & bit:
+                    down = bool(a3 & bit)
+                    self.buttons ^= bit
+                    c.send("Input.dispatchMouseEvent", {"type": "mousePressed" if down else "mouseReleased",
+                                                         "x": x, "y": y, "button": name, "clickCount": 1,
+                                                         "buttons": self.buttons}, wait=False)
+            self.mx, self.my = x, y
+        elif cmd == 32:                                 # scroll (CSS px)
+            c.send("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": WEB_VW / 2, "y": WEB_VH / 2,
+                                                 "deltaX": 0, "deltaY": s32(a1)}, wait=False)
+        elif cmd == 33:                                 # typed text
+            c.send("Input.insertText", {"text": text}, wait=False)
+        elif cmd == 34 and a1 in WEB_KEYS:              # special key
+            key, vk = WEB_KEYS[a1]
+            ev = {"key": key, "code": key, "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}
+            down = dict(ev, type="keyDown")
+            if a1 == 13:
+                down["text"] = "\r"
+            c.send("Input.dispatchKeyEvent", down, wait=False)
+            c.send("Input.dispatchKeyEvent", dict(ev, type="keyUp"), wait=False)
+        elif cmd == 35:
+            self.history(-1)
+        elif cmd == 36:
+            self.history(1)
+        elif cmd == 37:
+            self.loading = True
+            c.send("Page.reload", wait=False)
+        elif cmd == 38:
+            self.navigate(WEB_HOME)
+        elif cmd == 39:
+            c.send("Page.stopLoading", wait=False)
+        self.refresh = 0.0
+
+    def run(self):
+        put32(0x10, 0)
+        put32(0x128, 0)
+        message("Starting Chromium...")
+        self.url = self.title = None
+        self.latest, self.loading, self.refresh = None, False, 0.0
+        try:
+            ws = self.launch()
+            self.cdp = CDP(ws, self.on_event)
+            c = self.cdp
+            c.send("Page.enable")
+            c.send("Runtime.enable")
+            c.send("Emulation.setDeviceMetricsOverride", {"width": WEB_VW, "height": WEB_VH,
+                                                          "deviceScaleFactor": 1, "mobile": True})
+            c.send("Emulation.setTouchEmulationEnabled", {"enabled": False})
+            c.send("Page.startScreencast", {"format": "jpeg", "quality": 80, "maxWidth": WEB_VW,
+                                            "maxHeight": WEB_VH, "everyNthFrame": 1})
+            self.loading = True
+            message("Loading...")
+            while not self.stop_ev.is_set():
+                if self.proc.poll() is not None:
+                    raise RuntimeError("Chromium exited")
+                while not self.cmds.empty():
+                    self.handle(*self.cmds.get())
+                f, self.latest = self.latest, None
+                if f:
+                    self.publish(f)
+                now = time.monotonic()
+                if now >= self.refresh:
+                    self.status()
+                    self.refresh = now + 0.4
+                if not f:
+                    time.sleep(0.01)
+        except Exception as e:                          # noqa: BLE001
+            log("web:", repr(e))
+            put32(0x10, 2)
+            message(str(e)[:31] or "Browser failed")
+        finally:
+            if self.cdp:
+                try:
+                    self.cdp.send("Browser.close", wait=False)
+                except Exception:                       # noqa: BLE001
+                    pass
+                self.cdp.close()
+                self.cdp = None
+            if self.proc:
+                try:
+                    self.proc.wait(3)
+                except subprocess.TimeoutExpired:
+                    os.killpg(self.proc.pid, signal.SIGKILL)
+                self.proc = None
+            put32(0x128, 0)
+
+
 def save_picture():
     kind = u32(0x4C)
     idx = np.frombuffer(m[OFF_SAVE:OFF_SAVE + FRAME], np.uint8)
@@ -864,7 +1209,7 @@ def save_picture():
 # ------------------------------------------------------------------ main loop
 
 def main():
-    cam, scr, tube = Camera(), Screen(), Tube()
+    cam, scr, tube, web = Camera(), Screen(), Tube(), Web()
     last_want, want_seen, beat = u32(0x40), 0.0, 0
     prev_src = -1
     retry_at = 0.0
@@ -900,6 +1245,12 @@ def main():
                 retry_at = now + 5
         elif scr.running():
             scr.stop()
+        if src == SRC_WEB:
+            if not web.running() and now >= retry_at:
+                web.start()
+                retry_at = now + 5
+        elif web.running():
+            web.stop()
         if src != SRC_TUBE and tube.proc:
             tube.back()
         if src == -1:
@@ -910,7 +1261,9 @@ def main():
             c, a1, a2, a3 = struct.unpack_from("<IIII", m, 0x88)
             text = bytes(m[0xB0:0xE0]).split(b"\0")[0].decode("ascii", "replace")
             try:
-                if c >= 20:
+                if c >= 30:
+                    web.cmds.put((c, a1, a2, a3, text))
+                elif c >= 20:
                     scr.cmds.put((c, a1, a2, a3))
                 else:
                     tube.handle(c, a1, a2, a3, text)
