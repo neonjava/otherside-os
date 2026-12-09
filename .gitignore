@@ -12,3 +12,4 @@ c_src/build/
 
 # Python bytecode
 __pycache__/
+disk_images/otherside-usb.img

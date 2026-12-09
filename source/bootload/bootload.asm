@@ -71,7 +71,6 @@ bootloader_start:
 	mov [Sides], dx
 
 no_change:
-	mov eax, 0			; Needed for some older BIOSes
 
 
 ; First, we need to load the root directory from the disk. Technical details:
@@ -222,17 +221,12 @@ load_file_sector:
 	; and then the subsequent byte!
 
 calculate_next_cluster:
-	mov ax, [cluster]
-	mov dx, 0
-	mov bx, 3
-	mul bx
-	mov bx, 2
-	div bx				; DX = [cluster] mod 2
-	mov si, buffer
-	add si, ax			; AX = word in FAT for the 12 bit entry
-	mov ax, word [ds:si]
-
-	or dx, dx			; If DX = 0 [cluster] is even; if DX = 1 then it's odd
+	mov ax, [cluster]		; FAT12 entry is at offset cluster * 3 / 2
+	mov si, ax
+	shr si, 1
+	add si, ax
+	test al, 1			; ZF set = even cluster (MOV keeps flags)
+	mov ax, word [si+buffer]	; AX = word in FAT for the 12 bit entry
 
 	jz even				; If [cluster] is even, drop last 4 bits of word
 					; with next cluster; if odd, drop first 4 bits
@@ -304,29 +298,17 @@ reset_floppy:		; IN: [bootdev] = boot device; OUT: carry set on error
 
 l2hts:			; Calculate head, track and sector settings for int 13h
 			; IN: logical sector in AX, OUT: correct registers for int 13h
-	push bx
 	push ax
-
-	mov bx, ax			; Save logical sector
-
-	mov dx, 0			; First the sector
+	mov dx, 0			; LBA / sectors per track
 	div word [SectorsPerTrack]
-	add dl, 01h			; Physical sectors start at 1
+	inc dx				; Physical sectors start at 1
 	mov cl, dl			; Sectors belong in CL for int 13h
-	mov ax, bx
-
-	mov dx, 0			; Now calculate the head
-	div word [SectorsPerTrack]
-	mov dx, 0
+	mov dx, 0			; Track number / sides
 	div word [Sides]
 	mov dh, dl			; Head/side
-	mov ch, al			; Track
-
+	mov ch, al			; Cylinder
 	pop ax
-	pop bx
-
 	mov dl, byte [bootdev]		; Set correct device
-
 	ret
 
 
@@ -335,8 +317,8 @@ l2hts:			; Calculate head, track and sector settings for int 13h
 
 	kern_filename	db "KERNEL  BIN"	; MikeOS kernel filename
 
-	disk_error	db "Floppy error! Press any key...", 0
-	file_not_found	db "KERNEL.BIN not found!", 0
+	disk_error	db "Disk error", 0
+	file_not_found	db "No KERNEL.BIN", 0
 
 	bootdev		db 0 	; Boot device number
 	cluster		dw 0 	; Cluster of the file we want to load

@@ -410,32 +410,14 @@ static int hit(int x, int y, int w, int h)
 }
 
 /* ------------------------------------------------------------------ */
-/* FAT12 reader (BIOS int 13h, drive A:)                              */
+/* FAT12 reader (BIOS int 13h, boot drive)                              */
 /* ------------------------------------------------------------------ */
 
 
 #define SEG_DISK  0x5000
 #define FAT_OFF   0x2000
 
-static int read_sector(u16 lba, u16 seg, u16 off)
-{
-    int tries;
-    u16 cyl = lba / 36, head = (lba / 18) & 1, sec = lba % 18 + 1;
-    for (tries = 0; tries < 4; tries++) {
-        u16 ax = 0x0201, cx = (u16)((cyl << 8) | sec), dx = (u16)(head << 8);
-        __asm__ volatile ("pushw %%es\n\tpushl %%ebp\n\tmovw %[seg], %%es\n\t"
-                          "stc\n\tint $0x13\n\tsbbw %%ax, %%ax\n\t"
-                          "popl %%ebp\n\tpopw %%es"
-                          : "+a"(ax), "+d"(dx)
-                          : "b"(off), "c"(cx), [seg] "S"(seg)
-                          : "memory", "cc");
-        if (ax == 0) return 1;
-        ax = 0;
-        __asm__ volatile ("pushl %%ebp\n\tint $0x13\n\tpopl %%ebp"
-                          : "+a"(ax) : "d"((u16)0) : "memory", "cc");
-    }
-    return 0;
-}
+static int read_sector(u16 lba, u16 seg, u16 off) { return gmu_read_sector(lba, seg, off); }
 
 static int disk_ready;
 

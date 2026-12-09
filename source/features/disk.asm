@@ -1443,6 +1443,19 @@ sys_disk_date:
 	.tmp dw 0
 
 
+; ------------------------------------------------------------------
+; os_get_boot_disk -- Where we booted from, for programs that read sectors
+; IN: nothing; OUT: DL = BIOS drive (0 floppy, 80h+ USB/hard disk),
+;     CX = sectors per track, AX = heads (as detected at boot)
+
+os_get_boot_disk:
+	mov dl, [bootdev]
+	mov dh, 0
+	mov cx, [SecsPerTrack]
+	mov ax, [Sides]
+	ret
+
+
 ; ---------------------------------------------------------------------------
 	Sides dw 2
 	SecsPerTrack dw 18

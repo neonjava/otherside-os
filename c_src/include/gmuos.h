@@ -294,4 +294,42 @@ static inline void gmu_put_str(gmu_u8 row, gmu_u8 col, const char *str, gmu_u8 a
         ".text\n" \
     );
 
+/* Read one 512-byte sector (LBA) from the disk we booted from - a floppy or
+ * a USB stick - into seg:off. Kernel service 0x00D5 tells us the BIOS drive
+ * and its geometry, so the same image works on both. Returns 1 on success. */
+static inline int gmu_read_sector(gmu_u16 lba, gmu_u16 seg, gmu_u16 off)
+{
+    static gmu_u16 drive = 0xFFFF, spt = 18, heads = 2;
+    gmu_u16 tries, cyl, head, sec;
+    if (drive == 0xFFFF) {
+        gmu_u16 a, c, d;
+        __asm__ volatile ("movw $0x00D5, %%bx\n\tcallw *%%bx"
+                          : "=a"(a), "=c"(c), "=d"(d) : : "bx", "si", "di", "cc", "memory");
+        drive = d & 0xFF;
+        if (c >= 1 && c <= 63) spt = c;
+        if (a >= 1 && a <= 256) heads = a;
+    }
+    cyl = lba / (gmu_u16)(spt * heads);
+    head = (lba / spt) % heads;
+    sec = lba % spt + 1;
+    for (tries = 0; tries < 4; tries++) {
+        gmu_u16 ax = 0x0201;
+        gmu_u16 cx = (gmu_u16)(((cyl & 0xFF) << 8) | ((cyl >> 2) & 0xC0) | sec);
+        gmu_u16 dx = (gmu_u16)((head << 8) | drive);
+        /* AX becomes 0 on success, FFFFh if the BIOS set carry (error) */
+        __asm__ volatile ("pushw %%es\n\tpushl %%ebp\n\tmovw %[seg], %%es\n\t"
+                          "stc\n\tint $0x13\n\tsbbw %%ax, %%ax\n\t"
+                          "popl %%ebp\n\tpopw %%es"
+                          : "+a"(ax), "+d"(dx)
+                          : "b"(off), "c"(cx), [seg] "S"(seg)
+                          : "memory", "cc");
+        if (ax == 0) return 1;
+        ax = 0;
+        dx = drive;
+        __asm__ volatile ("pushl %%ebp\n\tint $0x13\n\tpopl %%ebp"
+                          : "+a"(ax), "+d"(dx) : : "memory", "cc");
+    }
+    return 0;
+}
+
 #endif

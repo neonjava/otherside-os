@@ -110,6 +110,7 @@ os_call_vectors:
 	jmp os_port_byte_in		; 00CCh
 	jmp os_string_tokenize		; 00CFh
 	jmp os_string_to_long_int	; 00D2h
+	jmp os_get_boot_disk		; 00D5h
 
 
 ; ------------------------------------------------------------------

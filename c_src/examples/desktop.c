@@ -728,7 +728,7 @@ static int hit(int x, int y, int w, int h)
 }
 
 /* ------------------------------------------------------------------ */
-/* FAT12 floppy reader (BIOS int 13h, drive A:)                       */
+/* FAT12 floppy reader (BIOS int 13h, boot drive)                       */
 /* ------------------------------------------------------------------ */
 
 #define SEG_FILE 0x4000
@@ -749,33 +749,7 @@ static FileEnt files[MAX_FILES];
 static int nfiles;
 static u32 free_bytes;
 
-static int read_sector(u16 lba, u16 seg, u16 off)
-{
-    int tries;
-    u16 cyl = lba / 36, head = (lba / 18) & 1, sec = lba % 18 + 1;
-    for (tries = 0; tries < 4; tries++) {
-        u16 ax = 0x0201;
-        u16 cx = (u16)((cyl << 8) | sec);
-        u16 dx = (u16)(head << 8);
-        /* AX becomes 0 on success, FFFFh if the BIOS set carry (error) */
-        __asm__ volatile ("pushw %%es\n\t"
-                          "pushl %%ebp\n\t"
-                          "movw %[seg], %%es\n\t"
-                          "stc\n\t"
-                          "int $0x13\n\t"
-                          "sbbw %%ax, %%ax\n\t"
-                          "popl %%ebp\n\t"
-                          "popw %%es"
-                          : "+a"(ax), "+d"(dx)
-                          : "b"(off), "c"(cx), [seg] "S"(seg)
-                          : "memory", "cc");
-        if (ax == 0) return 1;
-        ax = 0;
-        __asm__ volatile ("pushl %%ebp\n\tint $0x13\n\tpopl %%ebp"
-                          : "+a"(ax) : "d"((u16)0) : "memory", "cc");
-    }
-    return 0;
-}
+static int read_sector(u16 lba, u16 seg, u16 off) { return gmu_read_sector(lba, seg, off); }
 
 static int ext_is(const char *e, const char *x)
 {
